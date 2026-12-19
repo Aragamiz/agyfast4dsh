@@ -106,6 +106,9 @@
       name: 'agyfast4dsh'
       config:
         enabled: true
+        mode: 'auto'          # 'auto' (MCP Bridge if agy-fast installed, else Native Beta) | 'mcp' | 'native'
+        serverPath: ''        # Optional path to agy-fast dist/mcp-server.mjs
+        mcpTimeoutMs: 180000  # MCP call timeout (ms)
         toolPrefix: ''
         # tools: ['batch_search', 'apply_edits', 'read_slices', 'quick_outline', 'run_checks']
         injectRules: true
@@ -119,6 +122,9 @@
 | 配置键 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `enabled` | `true` | 总开关；为 `false` 时不注册任何工具或提示词 |
+| `mode` | `"auto"` | 运行模式（严格互斥）：`"auto"`（检测到本机 `agy-fast` 时走默认 **MCP Bridge**，否则自动回退至 **Native Beta**）、`"mcp"`（强制 MCP Bridge）、`"native"`（强制内置 Native Beta） |
+| `serverPath` | `""` | 可选：显式指定上游 `agy-fast` 的 `dist/mcp-server.mjs` 或可执行文件路径 |
+| `mcpTimeoutMs` | `180000` | MCP Bridge 单次调用超时上限（毫秒，范围 `10000–600000`） |
 | `tools` | 全部 5 个 | 按需启用工具子集 |
 | `toolPrefix` | `""` | 可选工具名前缀（如 `"agy_"`），用于规避重名冲突 |
 | `injectRules` | `true` | 是否向 `systemPrompt.section` 注入精简路由规则 |

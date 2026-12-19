@@ -66,6 +66,7 @@ export interface BatchSearchInput {
   cwd?: string;
   queries: SearchQuery[];
   maxChars?: number;
+  signal?: AbortSignal;
 }
 
 export const MAX_CONTEXT_LINES = 20;
@@ -88,6 +89,7 @@ interface QueryBudgetContext {
   walkTimeoutMs: number;
   walkMaxDirs: number;
   dirCache?: Map<string, Promise<WalkDirEntry[] | null>>;
+  signal?: AbortSignal;
 }
 
 function getRemainingMs(deadline: number): number {
@@ -1242,6 +1244,7 @@ async function runTextOrRegexWithRg(
       cwd: baseCwd,
       timeoutMs: Math.max(250, Math.min(15_000, remainingMs)),
       maxOutputBytes: 2 * 1024 * 1024,
+      ...(budget.signal ? { signal: budget.signal } : {}),
     });
     if (res.timedOut) {
       rgTimedOut = true;
@@ -2359,6 +2362,7 @@ async function runGitQuery(
     timeoutMs: Math.max(250, Math.min(10_000, remainingMs)),
     maxOutputBytes: 512 * 1024,
     env: withNonInteractiveGitEnv(),
+    ...(budget.signal ? { signal: budget.signal } : {}),
   });
 
   if (res.error) {
@@ -3597,6 +3601,7 @@ export async function runBatchSearch(
     callDeadline: Date.now() + callTimeoutMs,
     walkTimeoutMs,
     walkMaxDirs,
+    ...(input.signal ? { signal: input.signal } : {}),
     ...(walkQueryCount >= 2 || hasGlobFallbackCandidate
       ? { dirCache: new Map<string, Promise<WalkDirEntry[] | null>>() }
       : {}),

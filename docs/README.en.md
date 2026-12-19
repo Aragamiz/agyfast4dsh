@@ -79,6 +79,9 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
       name: 'agyfast4dsh'
       config:
         enabled: true
+        mode: 'auto'          # 'auto' (MCP Bridge if agy-fast found, else Native Beta) | 'mcp' | 'native'
+        serverPath: ''        # Optional path to upstream agy-fast dist/mcp-server.mjs
+        mcpTimeoutMs: 180000  # MCP Bridge call timeout (ms)
         toolPrefix: ''
         injectRules: true
         injectSnapshot: true
@@ -91,9 +94,9 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
 ## Update, Uninstall & Conversation Safety
 
 - **Zero impact on existing conversations**: `agyfast4dsh` registers runtime tools and `systemPrompt` sections only — it never owns or mutates DSH session logs and does not call `ctx.sessions.registerMessageProjection()`.
-- **Safe updates & uninstalls**: Updating, uninstalling, or switching between Native Beta and MCP Bridge between turns leaves prior conversation history completely intact. If a model later references a removed tool name, DSH returns a standard `unknown tool` error without crashing.
+- **Safe updates & uninstalls**: Updating, uninstalling, or switching between `mode: "auto"`, `"mcp"`, and `"native"` between turns leaves prior conversation history completely intact. If a model later references a removed tool name, DSH returns a standard `unknown tool` error without crashing.
 - **Decoupled from context compressors**: Independent from outbound context layers such as `billion-context`; uninstalling or switching `agyfast4dsh` never requires resetting or restarting them.
-- **Known Beta boundaries**: Runs directly against local Node `fs`/`child_process` (not DSH managed `ctx.fs` / remote `exec.host`), defaults `cwd` to the immutable `session.header.cwd` (pass explicit `cwd` across sub-projects), and tracks host-level error throwing (`F1`) and in-flight `exec.signal` propagation (`F3`) in [Roadmap & TODO](./ROADMAP_AND_TODO.md).
+- **Scope & boundaries**: Runs against local Node `fs`/`child_process` (not remote `exec.host` / sandboxed `ctx.fs`). Now supports `dsh-tools` error throwing (`F1`), dynamic `workingDirectory.ensure` (`F2`), in-flight `exec.signal` cancellation (`F3`), and zero-dep MCP Bridge mode (`src/mcp-bridge.ts`). See [Roadmap & TODO](./ROADMAP_AND_TODO.md) for remaining A/B benchmarks and listing steps.
 
 ## Development
 

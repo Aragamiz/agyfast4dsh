@@ -4,12 +4,18 @@ import {
   resolveConfig,
 } from "./config.js";
 import { DebugLogger } from "./debug-logger.js";
+import {
+  buildMcpBridgeToolDefinitions,
+  discoverAgyFastServer,
+  StdioMcpBridgeClient,
+} from "./mcp-bridge.js";
 import { buildRoutingRules } from "./rules.js";
 import { WorkspaceSnapshotProvider } from "./snapshot-provider.js";
 import {
   buildToolDefinitions,
   type DshToolExecContext,
   type DshToolsServiceLike,
+  type DshWorkingDirectoryServiceLike,
   extractSessionCwdWithSource,
   registerToolsAtomically,
 } from "./tools.js";
@@ -119,10 +125,45 @@ export function apply(
     logger,
   });
 
+  // Dynamic workingDirectory wrapper resolves late-injected service lazily at call time.
+  const workingDirectory: DshWorkingDirectoryServiceLike = {
+    ensure(agent, signal) {
+      const svc = getOptionalService<DshWorkingDirectoryServiceLike>(ctx, "workingDirectory");
+      return svc?.ensure?.(agent, signal);
+    },
+  };
+
+  let activeMode: "mcp-bridge" | "native" = "native";
+  let mcpBridge: StdioMcpBridgeClient | undefined;
+  let mcpServerPath: string | undefined;
+  let mcpServerSource: string | undefined;
+
+  if (config.mode !== "native") {
+    const discovered = discoverAgyFastServer(config.serverPath);
+    if (discovered) {
+      activeMode = "mcp-bridge";
+      mcpServerPath = discovered.targetPath;
+      mcpServerSource = discovered.source;
+      mcpBridge = new StdioMcpBridgeClient({
+        server: discovered,
+        callTimeoutMs: config.mcpTimeoutMs,
+        logger,
+      });
+      disposers.push(() => mcpBridge?.dispose());
+    } else if (config.mode === "mcp") {
+      throw new Error(
+        "[agyfast4dsh] mode='mcp' requires upstream agy-fast (dist/mcp-server.mjs or agy-fast-mcp), but none was found. Set config.serverPath or switch mode to 'auto' / 'native'.",
+      );
+    }
+  }
+
   const tools = getOptionalService<DshToolsServiceLike>(ctx, "tools");
   const registeredToolNames: string[] = [];
   if (tools && typeof tools.register === "function") {
-    const definitions = buildToolDefinitions(config, logger);
+    const definitions =
+      activeMode === "mcp-bridge" && mcpBridge
+        ? buildMcpBridgeToolDefinitions(config, mcpBridge, logger, workingDirectory)
+        : buildToolDefinitions(config, logger, workingDirectory);
     disposers.push(registerToolsAtomically(tools, definitions));
     for (const def of definitions) registeredToolNames.push(def.name);
   } else {
@@ -134,6 +175,11 @@ export function apply(
     platform: process.platform,
     arch: process.arch,
     processCwd: process.cwd(),
+    configuredMode: config.mode,
+    activeMode,
+    mcpServerPath,
+    mcpServerSource,
+    mcpTimeoutMs: config.mcpTimeoutMs,
     tools: registeredToolNames,
     toolPrefix: config.toolPrefix,
     injectRules: config.injectRules,
@@ -191,8 +237,21 @@ export function apply(
   return dispose;
 }
 
-export { resolveConfig, ALL_TOOLS, type AgyFastDshConfig, type RawAgyFastDshConfig } from "./config.js";
+export {
+  resolveConfig,
+  ALL_TOOLS,
+  type AgyFastMode,
+  type AgyFastDshConfig,
+  type RawAgyFastDshConfig,
+} from "./config.js";
 export { DebugLogger, resolveDefaultDebugLogPath, summarizeValue } from "./debug-logger.js";
+export {
+  discoverAgyFastServer,
+  resolveDshPluginCacheDir,
+  resolveSafeMcpSpawnCwd,
+  StdioMcpBridgeClient,
+  buildMcpBridgeToolDefinitions,
+} from "./mcp-bridge.js";
 export { buildRoutingRules } from "./rules.js";
 export { WorkspaceSnapshotProvider } from "./snapshot-provider.js";
 export { buildToolDefinitions, extractSessionCwd, extractSessionCwdWithSource } from "./tools.js";

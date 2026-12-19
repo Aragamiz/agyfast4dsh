@@ -203,7 +203,7 @@ test("optional systemPrompt degrades gracefully and attaches on late inject", ()
 test("end-to-end tool execution, concurrency flags, session cwd, and abort guard", async () => {
   const ws = await makeTempWorkspace();
   const fake = createFakeContext();
-  const dispose = plugin.apply(fake.ctx);
+  const dispose = plugin.apply(fake.ctx, { mode: "native" });
   const execCtx = { agent: { session: { header: { cwd: ws } } } };
 
   try {
@@ -362,21 +362,19 @@ test("end-to-end tool execution, concurrency flags, session cwd, and abort guard
 });
 
 test("spill paths follow DSH_HOME and default to ~/.dsh/cache/agyfast4dsh/spills", async () => {
-  const { resolveSpillDir } = await import("../src/utils/spill.ts").catch(() => ({
-    resolveSpillDir: null,
-  }));
-  // dist/index.mjs already bundles spill logic; verify via source file text invariant
+  const cacheDir = plugin.resolveDshPluginCacheDir();
+  assert.match(cacheDir, /agyfast4dsh$/);
+  assert.doesNotMatch(cacheDir, /\.gemini/);
   const bundleText = await fs.readFile(path.join(rootDir, "dist", "index.mjs"), "utf8");
   assert.match(bundleText, /agyfast4dsh/);
-  assert.doesNotMatch(bundleText, /"\.gemini"/);
-  assert.ok(resolveSpillDir === null || typeof resolveSpillDir === "function");
+  assert.match(bundleText, /\.dsh/);
 });
 
 test("debug mode writes structured JSONL events with safe arg summaries", async () => {
   const ws = await makeTempWorkspace();
   const logPath = path.join(ws, "debug.log");
   const fake = createFakeContext();
-  const dispose = plugin.apply(fake.ctx, { debug: true, debugLogPath: logPath });
+  const dispose = plugin.apply(fake.ctx, { mode: "native", debug: true, debugLogPath: logPath });
   const execCtx = { agent: { session: { header: { cwd: ws } } } };
 
   try {
@@ -424,7 +422,7 @@ test("debug mode writes structured JSONL events with safe arg summaries", async 
 test("dsh-tools error contract: invalid args/cwd/failures throw while run_checks non-zero resolves", async () => {
   const ws = await makeTempWorkspace();
   const fake = createFakeContext();
-  const dispose = plugin.apply(fake.ctx);
+  const dispose = plugin.apply(fake.ctx, { mode: "native" });
   const execCtx = { agent: { session: { header: { cwd: ws } } } };
 
   try {
@@ -484,4 +482,143 @@ test("dsh-tools error contract: invalid args/cwd/failures throw while run_checks
     dispose();
     await fs.rm(ws, { recursive: true, force: true });
   }
+});
+
+test("F2/F3: dynamic workingDirectory.ensure and in-flight AbortSignal cancellation", async () => {
+  const ws1 = await makeTempWorkspace();
+  const ws2 = await makeTempWorkspace();
+  await fs.writeFile(path.join(ws2, "src", "dynamic-marker.txt"), "dynamic-cwd-ok\n", "utf8");
+
+  const fake = createFakeContext();
+  fake.ctx.workingDirectory = {
+    async ensure() {
+      return ws2;
+    },
+  };
+  const origGet = fake.ctx.get.bind(fake.ctx);
+  fake.ctx.get = (name) => (name === "workingDirectory" ? fake.ctx.workingDirectory : origGet(name));
+
+  const dispose = plugin.apply(fake.ctx, { mode: "native" });
+  const execCtx = { agent: { session: { header: { cwd: ws1 } } } };
+
+  try {
+    const batchSearch = fake.registered.get("batch_search");
+    const runChecks = fake.registered.get("run_checks");
+
+    // Without explicit cwd, tool follows workingDirectory.ensure() -> ws2
+    const dynRes = await batchSearch.execute(
+      { queries: [{ type: "glob", pattern: "src/*" }] },
+      execCtx,
+    );
+    assert.match(dynRes.text, /dynamic-marker\.txt/);
+
+    // Explicit cwd overrides workingDirectory.ensure()
+    const explicitRes = await batchSearch.execute(
+      { cwd: ws1, queries: [{ type: "glob", pattern: "src/*" }] },
+      execCtx,
+    );
+    assert.doesNotMatch(explicitRes.text, /dynamic-marker\.txt/);
+
+    // In-flight abort terminates long-running run_checks promptly
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 100);
+    const t0 = Date.now();
+    await assert.rejects(
+      () =>
+        runChecks.execute(
+          {
+            commands: [{ name: "sleep", command: 'node -e "setTimeout(() => {}, 10000)"' }],
+          },
+          { ...execCtx, signal: ac.signal },
+        ),
+      /aborted/i,
+    );
+    assert.ok(Date.now() - t0 < 5000, "Abort did not cancel in-flight command promptly");
+  } finally {
+    dispose();
+    await fs.rm(ws1, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    await fs.rm(ws2, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test("MCP Bridge mode: auto-discovery, AGY_FAST_CACHE_DIR, error throwing, and fallback", async () => {
+  const ws = await makeTempWorkspace();
+  const mockServerPath = path.join(ws, "mock-mcp-server.mjs");
+  await fs.writeFile(
+    mockServerPath,
+    [
+      'let buf = "";',
+      'process.stdin.setEncoding("utf8");',
+      'process.stdin.on("data", (chunk) => {',
+      '  buf += chunk;',
+      '  let idx;',
+      '  while ((idx = buf.indexOf("\\n")) !== -1) {',
+      '    const line = buf.slice(0, idx).trim();',
+      '    buf = buf.slice(idx + 1);',
+      '    if (!line) continue;',
+      '    const msg = JSON.parse(line);',
+      '    if (msg.method === "initialize") {',
+      '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: {} } }) + "\\n");',
+      '    } else if (msg.method === "tools/call") {',
+      '      const { name, arguments: args } = msg.params;',
+      '      if (args.forceError) {',
+      '        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: "mock mcp failure" }] } }) + "\\n");',
+      '      } else {',
+      '        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [{ type: "text", text: JSON.stringify({ tool: name, cwd: args.cwd, cacheDir: process.env.AGY_FAST_CACHE_DIR || "" }) }] } }) + "\\n");',
+      '      }',
+      '    }',
+      '  }',
+      '});',
+    ].join("\n"),
+    "utf8",
+  );
+
+  const fake = createFakeContext();
+  const dispose = plugin.apply(fake.ctx, {
+    mode: "mcp",
+    serverPath: mockServerPath,
+    mcpTimeoutMs: 180_000,
+  });
+  const execCtx = { agent: { session: { header: { cwd: ws } } } };
+
+  try {
+    const batchSearch = fake.registered.get("batch_search");
+    assert.equal(batchSearch.isConcurrencySafe({}), true);
+    const res = await batchSearch.execute(
+      { queries: [{ type: "glob", pattern: "*" }] },
+      execCtx,
+    );
+    const parsed = JSON.parse(res.text);
+    assert.equal(parsed.tool, "batch_search");
+    assert.equal(parsed.cwd, ws);
+    assert.match(parsed.cacheDir, /agyfast4dsh/);
+
+    await assert.rejects(
+      () =>
+        batchSearch.execute(
+          { queries: [{ type: "glob", pattern: "*" }], forceError: true },
+          execCtx,
+        ),
+      /mock mcp failure/,
+    );
+  } finally {
+    dispose();
+  }
+
+  // Strict mode='mcp' with missing serverPath must fail explicitly when no local agy-fast exists or invalid override
+  const badFake = createFakeContext();
+  if (!plugin.discoverAgyFastServer()) {
+    assert.throws(
+      () => plugin.apply(badFake.ctx, { mode: "mcp", serverPath: path.join(ws, "nope.mjs") }),
+      /mode='mcp' requires upstream agy-fast/,
+    );
+  }
+
+  // mode='auto' without explicit path still succeeds cleanly (either mcp-bridge or native fallback)
+  const autoFake = createFakeContext();
+  const autoDispose = plugin.apply(autoFake.ctx, { mode: "auto" });
+  assert.equal(autoFake.registered.size, 5);
+  autoDispose();
+
+  await fs.rm(ws, { recursive: true, force: true });
 });

@@ -50,6 +50,7 @@ export interface RunChecksInput {
   outputMode?: "compact" | "full";
   maxChars?: number;
   failFast?: boolean;
+  signal?: AbortSignal;
 }
 
 interface NormalizedCommand {
@@ -440,9 +441,21 @@ export async function runChecks(
       : MCP_CALL_BUDGET_SEC * 1000;
   const wallStart = performance.now();
   const deadline = wallStart + safeBudgetMs;
-  const abortController = failFast ? new AbortController() : null;
+  const abortController = failFast || input.signal ? new AbortController() : null;
+  let detachExternalAbort: (() => void) | null = null;
+  if (abortController && input.signal) {
+    if (input.signal.aborted) {
+      abortController.abort();
+    } else {
+      const onExternalAbort = () => abortController.abort();
+      input.signal.addEventListener("abort", onExternalAbort, { once: true });
+      detachExternalAbort = () => input.signal?.removeEventListener("abort", onExternalAbort);
+    }
+  }
   const checkEnv = buildNonInteractiveCheckEnv();
-  const outcomes = await mapWithConcurrency<NormalizedCommand, CheckRunOutcome>(
+  let outcomes: CheckRunOutcome[];
+  try {
+    outcomes = await mapWithConcurrency<NormalizedCommand, CheckRunOutcome>(
     normalized,
     concurrency,
     async (spec) => {
@@ -468,6 +481,12 @@ export async function runChecks(
       return { spec, result, passed };
     },
   );
+  } finally {
+    detachExternalAbort?.();
+  }
+  if (input.signal?.aborted) {
+    return { text: "Tool call aborted during execution.", isError: true };
+  }
   const wallMs = Math.round(performance.now() - wallStart);
 
   const passedCount = outcomes.filter((o) => o.passed).length;

@@ -69,6 +69,7 @@ export interface ApplyEditsInput {
   verify?: string | VerifySpec;
   verifyTimeoutSec?: number;
   maxVerifyChars?: number;
+  signal?: AbortSignal;
 }
 
 interface MatchSpan {
@@ -2834,6 +2835,7 @@ export async function runApplyEdits(
       cwd: verifyCwd,
       timeoutMs,
       env: buildNonInteractiveCheckEnv(),
+      ...(input.signal ? { signal: input.signal } : {}),
     });
 
     const status = res.timedOut

@@ -17,6 +17,13 @@ export interface DshToolContentBlock {
   text: string;
 }
 
+export interface DshWorkingDirectoryServiceLike {
+  ensure?(
+    agent: NonNullable<DshToolExecContext["agent"]>,
+    signal?: AbortSignal,
+  ): Promise<unknown> | unknown;
+}
+
 export interface DshToolExecContext {
   readonly agent?: {
     readonly session?: {
@@ -93,11 +100,38 @@ export function extractSessionCwd(exec?: DshToolExecContext): string | undefined
   return extractSessionCwdWithSource(exec).cwd;
 }
 
-function resolveEffectiveCwd(
+export async function resolveDynamicWorkingDirectory(
+  exec?: DshToolExecContext,
+  workingDirectory?: DshWorkingDirectoryServiceLike,
+): Promise<{ cwd?: string; source: string }> {
+  if (workingDirectory && typeof workingDirectory.ensure === "function" && exec?.agent) {
+    try {
+      const ensured = await workingDirectory.ensure(exec.agent, exec.signal);
+      if (typeof ensured === "string" && ensured.trim()) {
+        return { cwd: ensured.trim(), source: "workingDirectory.ensure" };
+      }
+      if (
+        ensured !== null &&
+        typeof ensured === "object" &&
+        "cwd" in ensured &&
+        typeof (ensured as { cwd?: unknown }).cwd === "string" &&
+        (ensured as { cwd: string }).cwd.trim()
+      ) {
+        return { cwd: (ensured as { cwd: string }).cwd.trim(), source: "workingDirectory.ensure" };
+      }
+    } catch {
+      // Fall back to static session cwd if workingDirectory.ensure fails.
+    }
+  }
+  return extractSessionCwdWithSource(exec);
+}
+
+async function resolveEffectiveCwd(
   argCwd: unknown,
   exec?: DshToolExecContext,
-): { ok: true; cwd: string; source: string } | { ok: false; error: string } {
-  const session = extractSessionCwdWithSource(exec);
+  workingDirectory?: DshWorkingDirectoryServiceLike,
+): Promise<{ ok: true; cwd: string; source: string } | { ok: false; error: string }> {
+  const session = await resolveDynamicWorkingDirectory(exec, workingDirectory);
   const baseCwd = session.cwd ?? process.cwd();
   const baseSource = session.cwd ? session.source : "process.cwd";
   if (argCwd === undefined || argCwd === null) {
@@ -125,12 +159,13 @@ function clampMaxChars(raw: unknown, maxOutputBytes: number): number | undefined
   return Math.min(maxOutputBytes, Math.trunc(num));
 }
 
-function wrapExecution(
+export async function wrapExecution(
   toolName: string,
   logger: DebugLogger | undefined,
   exec: DshToolExecContext | undefined,
   args: Record<string, unknown>,
-  fn: (cwd: string) => Promise<{ text: string; isError?: boolean }>,
+  fn: (cwd: string, signal?: AbortSignal) => Promise<{ text: string; isError?: boolean }>,
+  workingDirectory?: DshWorkingDirectoryServiceLike,
 ): Promise<DshToolOutputValue> {
   const startMs = Date.now();
   const argsSummary = logger?.enabled ? summarizeValue(args) : undefined;
@@ -143,9 +178,20 @@ function wrapExecution(
       isError: true,
       args: argsSummary,
     });
-    return Promise.reject(new Error(message));
+    throw new Error(message);
   }
-  const cwdRes = resolveEffectiveCwd(args?.cwd, exec);
+  const cwdRes = await resolveEffectiveCwd(args?.cwd, exec, workingDirectory);
+  if (exec?.signal?.aborted) {
+    const message = "Tool call aborted during cwd resolution.";
+    logger?.log("tool:call", {
+      tool: toolName,
+      aborted: true,
+      durationMs: Date.now() - startMs,
+      isError: true,
+      args: argsSummary,
+    });
+    throw new Error(message);
+  }
   if (!cwdRes.ok) {
     logger?.log("tool:call", {
       tool: toolName,
@@ -155,46 +201,64 @@ function wrapExecution(
       error: cwdRes.error,
       args: argsSummary,
     });
-    return Promise.reject(new Error(cwdRes.error));
+    throw new Error(cwdRes.error);
   }
-  return fn(cwdRes.cwd).then(
-    (res) => {
-      const isError = Boolean(res.isError);
-      logger?.log("tool:call", {
-        tool: toolName,
-        cwd: cwdRes.cwd,
-        cwdSource: cwdRes.source,
-        durationMs: Date.now() - startMs,
-        outputBytes: Buffer.byteLength(res.text, "utf8"),
-        isError,
-        args: argsSummary,
-      });
-      if (isError) {
-        throw new Error(res.text);
-      }
-      return {
-        text: res.text,
-        isError: false,
-      };
-    },
-    (err: unknown) => {
-      const errorObj = err instanceof Error ? err : new Error(String(err));
-      logger?.log("tool:error", {
-        tool: toolName,
-        cwd: cwdRes.cwd,
-        cwdSource: cwdRes.source,
-        durationMs: Date.now() - startMs,
-        error: errorObj.message,
-        args: argsSummary,
-      });
-      throw errorObj;
-    },
-  );
+
+  let abortReject: ((err: Error) => void) | null = null;
+  const onAbort = () => {
+    abortReject?.(new Error("Tool call aborted during execution."));
+  };
+  const abortPromise = exec?.signal
+    ? new Promise<never>((_, reject) => {
+        abortReject = reject;
+        exec.signal?.addEventListener("abort", onAbort, { once: true });
+      })
+    : null;
+
+  try {
+    const execPromise = fn(cwdRes.cwd, exec?.signal);
+    const res = abortPromise
+      ? await Promise.race([execPromise, abortPromise])
+      : await execPromise;
+    const isError = Boolean(res.isError);
+    logger?.log("tool:call", {
+      tool: toolName,
+      cwd: cwdRes.cwd,
+      cwdSource: cwdRes.source,
+      durationMs: Date.now() - startMs,
+      outputBytes: Buffer.byteLength(res.text, "utf8"),
+      isError,
+      args: argsSummary,
+    });
+    if (isError) {
+      throw new Error(res.text);
+    }
+    return {
+      text: res.text,
+      isError: false,
+    };
+  } catch (err: unknown) {
+    const errorObj = err instanceof Error ? err : new Error(String(err));
+    logger?.log("tool:error", {
+      tool: toolName,
+      cwd: cwdRes.cwd,
+      cwdSource: cwdRes.source,
+      durationMs: Date.now() - startMs,
+      error: errorObj.message,
+      args: argsSummary,
+    });
+    throw errorObj;
+  } finally {
+    if (exec?.signal) {
+      exec.signal.removeEventListener("abort", onAbort);
+    }
+  }
 }
 
 export function buildToolDefinitions(
   config: AgyFastDshConfig,
   logger?: DebugLogger,
+  workingDirectory?: DshWorkingDirectoryServiceLike,
 ): DshToolDefinition[] {
   const maxBytes = config.maxOutputBytes;
   const builders: Record<AgyFastToolName, () => DshToolDefinition> = {
@@ -241,12 +305,19 @@ export function buildToolDefinitions(
       output: TOOL_OUTPUT_CONTRACT,
       isConcurrencySafe: () => true,
       execute: (args, exec) =>
-        wrapExecution(toolNameFor("batch_search", config.toolPrefix), logger, exec, args, (cwd) =>
-          runBatchSearch({
-            ...(args as unknown as BatchSearchInput),
-            cwd,
-            maxChars: clampMaxChars(args.maxChars, maxBytes),
-          }),
+        wrapExecution(
+          toolNameFor("batch_search", config.toolPrefix),
+          logger,
+          exec,
+          args,
+          (cwd, signal) =>
+            runBatchSearch({
+              ...(args as unknown as BatchSearchInput),
+              cwd,
+              signal,
+              maxChars: clampMaxChars(args.maxChars, maxBytes),
+            }),
+          workingDirectory,
         ),
     }),
 
@@ -305,11 +376,18 @@ export function buildToolDefinitions(
       output: TOOL_OUTPUT_CONTRACT,
       isConcurrencySafe: () => false,
       execute: (args, exec) =>
-        wrapExecution(toolNameFor("apply_edits", config.toolPrefix), logger, exec, args, (cwd) =>
-          runApplyEdits({
-            ...(args as unknown as ApplyEditsInput),
-            cwd,
-          }),
+        wrapExecution(
+          toolNameFor("apply_edits", config.toolPrefix),
+          logger,
+          exec,
+          args,
+          (cwd, signal) =>
+            runApplyEdits({
+              ...(args as unknown as ApplyEditsInput),
+              cwd,
+              signal,
+            }),
+          workingDirectory,
         ),
     }),
 
@@ -362,12 +440,18 @@ export function buildToolDefinitions(
       output: TOOL_OUTPUT_CONTRACT,
       isConcurrencySafe: () => true,
       execute: (args, exec) =>
-        wrapExecution(toolNameFor("read_slices", config.toolPrefix), logger, exec, args, (cwd) =>
-          runReadSlices({
-            ...(args as unknown as ReadSlicesInput),
-            cwd,
-            maxChars: clampMaxChars(args.maxChars, maxBytes),
-          }),
+        wrapExecution(
+          toolNameFor("read_slices", config.toolPrefix),
+          logger,
+          exec,
+          args,
+          (cwd) =>
+            runReadSlices({
+              ...(args as unknown as ReadSlicesInput),
+              cwd,
+              maxChars: clampMaxChars(args.maxChars, maxBytes),
+            }),
+          workingDirectory,
         ),
     }),
 
@@ -392,12 +476,18 @@ export function buildToolDefinitions(
       output: TOOL_OUTPUT_CONTRACT,
       isConcurrencySafe: () => true,
       execute: (args, exec) =>
-        wrapExecution(toolNameFor("quick_outline", config.toolPrefix), logger, exec, args, (cwd) =>
-          runQuickOutline({
-            ...(args as unknown as QuickOutlineInput),
-            cwd,
-            maxChars: clampMaxChars(args.maxChars, maxBytes),
-          }),
+        wrapExecution(
+          toolNameFor("quick_outline", config.toolPrefix),
+          logger,
+          exec,
+          args,
+          (cwd) =>
+            runQuickOutline({
+              ...(args as unknown as QuickOutlineInput),
+              cwd,
+              maxChars: clampMaxChars(args.maxChars, maxBytes),
+            }),
+          workingDirectory,
         ),
     }),
 
@@ -442,12 +532,19 @@ export function buildToolDefinitions(
       output: TOOL_OUTPUT_CONTRACT,
       isConcurrencySafe: () => false,
       execute: (args, exec) =>
-        wrapExecution(toolNameFor("run_checks", config.toolPrefix), logger, exec, args, (cwd) =>
-          runChecks({
-            ...(args as unknown as RunChecksInput),
-            cwd,
-            maxChars: clampMaxChars(args.maxChars, maxBytes),
-          }),
+        wrapExecution(
+          toolNameFor("run_checks", config.toolPrefix),
+          logger,
+          exec,
+          args,
+          (cwd, signal) =>
+            runChecks({
+              ...(args as unknown as RunChecksInput),
+              cwd,
+              signal,
+              maxChars: clampMaxChars(args.maxChars, maxBytes),
+            }),
+          workingDirectory,
         ),
     }),
   };

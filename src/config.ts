@@ -10,8 +10,13 @@ export type AgyFastToolName = (typeof ALL_TOOLS)[number];
 
 const ALL_TOOL_SET = new Set<string>(ALL_TOOLS);
 
+export type AgyFastMode = "auto" | "mcp" | "native";
+
 export interface AgyFastDshConfig {
   enabled: boolean;
+  mode: AgyFastMode;
+  serverPath: string;
+  mcpTimeoutMs: number;
   tools: AgyFastToolName[];
   toolPrefix: string;
   injectRules: boolean;
@@ -25,6 +30,9 @@ export interface AgyFastDshConfig {
 
 export interface RawAgyFastDshConfig {
   enabled?: unknown;
+  mode?: unknown;
+  serverPath?: unknown;
+  mcpTimeoutMs?: unknown;
   tools?: unknown;
   toolPrefix?: unknown;
   injectRules?: unknown;
@@ -38,6 +46,9 @@ export interface RawAgyFastDshConfig {
 
 export const DEFAULT_CONFIG: Readonly<AgyFastDshConfig> = Object.freeze({
   enabled: true,
+  mode: "auto",
+  serverPath: "",
+  mcpTimeoutMs: 180_000,
   tools: [...ALL_TOOLS],
   toolPrefix: "",
   injectRules: true,
@@ -78,12 +89,29 @@ function normalizePrefix(raw: unknown): string {
   return /^[A-Za-z0-9_-]{1,24}$/.test(trimmed) ? trimmed : "";
 }
 
+function normalizeMode(raw: unknown): AgyFastMode {
+  if (typeof raw !== "string") return DEFAULT_CONFIG.mode;
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === "auto" || trimmed === "mcp" || trimmed === "native") {
+    return trimmed;
+  }
+  return DEFAULT_CONFIG.mode;
+}
+
 export function resolveConfig(raw?: RawAgyFastDshConfig | null): AgyFastDshConfig {
   if (!raw || typeof raw !== "object") {
     return { ...DEFAULT_CONFIG, tools: [...ALL_TOOLS] };
   }
   return {
     enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_CONFIG.enabled,
+    mode: normalizeMode(raw.mode),
+    serverPath: typeof raw.serverPath === "string" ? raw.serverPath.trim() : "",
+    mcpTimeoutMs: clampInt(
+      raw.mcpTimeoutMs,
+      DEFAULT_CONFIG.mcpTimeoutMs,
+      10_000,
+      600_000,
+    ),
     tools: normalizeTools(raw.tools),
     toolPrefix: normalizePrefix(raw.toolPrefix),
     injectRules:

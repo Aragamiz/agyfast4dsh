@@ -75,11 +75,11 @@
 - [x] **修复 F1（宿主错误吞并）**：改造 `src/tools.ts` 的 `wrapExecution`，对非法 `cwd`、预中止 `exec.signal.aborted`、未捕获异常及工具基础设施错误改为 `throw` 交给 DSH 管线；仅将“检查命令退出码非零但完整输出报告”保留为正常业务文本返回。
 - [x] **补齐 F4 真实契约测试**：增加针对 DSH `dsh-tools` 输出与异常归一化管线的契约测试，替代纯 fake context 桩测试。
 - [x] **修复 F5 打包与发布缺口**：将 `docs/` 加入 `package.json#files`；提供一键构建并同步本地测试目录的脚本（`scripts/sync-target.mjs`）；保持 `README.md` 与 `docs/README.en.md` 版本号与验证环境同步。
-- [ ] **选定并落地默认 MCP Bridge 路线**：对比路线 A（编排内置 `dsh-mcp-client`，零子进程维护）与路线 B（官方 `@modelcontextprotocol/client` 薄桥，保留裸名 + 并发标记 + 动态 cwd），作为后续默认稳定通道独立发布（与原生 Beta 通道物理隔离、运行期互斥）。
+- [x] **选定并落地默认 MCP Bridge 路线**：已实现零第三方依赖的 stdio MCP Bridge（`src/mcp-bridge.ts`）与 `mode: "auto" | "mcp" | "native"` 互斥调度：`auto` 模式优先自动发现本机 `agy-fast`（`dist/mcp-server.mjs` / `agy-fast-mcp`）走 MCP Bridge，未检测到时平滑回退到内置 Native Beta 模式；自动注入 `AGY_FAST_CACHE_DIR`、合法非 UNC 静态 `cwd` 与 `mcpTimeoutMs: 180000`。
 
 ### P2 — Beta 差异化深化（或按需冻结）
-- [ ] **打通 F3 取消透传**：将 `exec.signal` 透传至 `runChecks`、`apply_edits(verify)` 与 `batch_search` 底层 `spawnAndCollect`，实现超越标准 MCP 协议的宿主级即时取消。
-- [ ] **接入 F2 动态工作目录**：按需可选注入 `ctx.workingDirectory`，在调用工具未显式传 `cwd` 时通过 `workingDirectory.ensure(exec.agent, exec.signal)` 自动跟随目录切换。
+- [x] **打通 F3 取消透传**：将 `exec.signal` 透传至 `runChecks`、`apply_edits(verify)`、`batch_search`（`rg` / `git`）及 MCP Bridge `notifications/cancelled`，实现宿主级即时取消。
+- [x] **接入 F2 动态工作目录**：通过可选 `ctx.workingDirectory.ensure(exec.agent, exec.signal)` 在未显式传 `cwd` 时自动跟随目录切换，并保留 `session.header.cwd` 回退。
 - [ ] **DSH 侧 A/B 基准评估**：在真实 DSH 会话中对比默认 MCP 与原生 Beta 的延迟、提示词体积与吞吐，再决定继续打磨原生 Beta 还是将其冻结为实验分支。
 - [ ] **公开上架 `awesome-dsh-plugin`**：待方案稳定、仓库满足公开且创建满 1 天后，添加 `dsh-plugin` topic 并提交 `data/plugins/Aragamiz__agyfast4dsh.yml`（分类 `tools`）。
 

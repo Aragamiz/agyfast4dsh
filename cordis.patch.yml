@@ -8,6 +8,9 @@
       name: 'agyfast4dsh'
       config:
         enabled: true
+        mode: 'auto'
+        serverPath: ''
+        mcpTimeoutMs: 180000
         toolPrefix: ''
         injectRules: true
         injectSnapshot: true
