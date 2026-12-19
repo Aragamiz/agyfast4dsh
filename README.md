@@ -19,11 +19,24 @@
 
 </div>
 
-> **上游说明与独立运行声明**
+> **致谢与独立运行声明**
 >
-> - 本插件基于开源项目 [**`INK-Q/agy-fast`**](https://github.com/INK-Q/agy-fast)（`v0.3.5`，MIT 协议）核心逻辑移植构建，专为 **DeepSeek Harness (`dsh`)** 提供原生 Cordis `ctx.tools.register` 集成。
-> - **无需安装 Google Antigravity，也无需另行安装 `agy-fast` 即可在 DSH 中独立运行**（核心模块已打包至 `dist/index.mjs`，零运行时依赖、零 MCP 子进程开销）。
-> - 若你同时使用 **Google Antigravity**，请为 Antigravity 单独安装上游原版 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)。
+> - 本插件基于开源项目 [**`INK-Q/agy-fast`**](https://github.com/INK-Q/agy-fast)（`v0.3.5`，MIT 协议）核心逻辑移植构建，将上游经过实战验证的批处理加速引擎以 **DeepSeek Harness (`dsh`)** 原生 Cordis `ctx.tools.register` 形式接入。
+> - **无需安装 Google Antigravity，也无需另行安装 `agy-fast` 即可在 DSH 中独立运行**（核心模块已内置打包至 `dist/index.mjs`，零运行时依赖、零 MCP 子进程开销；若你同时使用 Antigravity，请另行为其安装上游原版 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)）。
+
+---
+
+## 源自上游 `INK-Q/agy-fast` 的设计理念与实测效用
+
+上游 **`agy-fast`** 将高频代码搜索、多语言符号大纲提取、跨文件原子编辑与并发构建/测试合并为单次本地调用，并配合工作区快照与 `≤8.8 KB` 内联硬上限（超限自动落盘 Spill），大幅减少串行工具往返与无效上下文膨胀。
+
+以下为上游 **`INK-Q/agy-fast`** 在 **Google Antigravity** 环境下公布的实测参考数据（引用自 [上游 README](https://github.com/INK-Q/agy-fast/blob/main/README.zh-CN.md)，仅作原引擎能力参考，**非** DSH 环境实测值）：
+
+| 每 10 操作模型轮次 | 综合折算 Token 额度 | 工具返回上传字节 | 溢盘与客户端侵入 |
+| :---: | :---: | :---: | :---: |
+| **-33.7%**<br><sub>`≥150k` 长上下文 `-38.2%` · 子代理 `-58.8%`</sub> | **-31.5%**<br><sub>`≥150k` 长上下文 `-36.5%` · 子代理 `-54.0%`</sub> | **-39.7%**<br><sub>未命中缓存新增输入 `-53.7%`</sub> | **0**<br><sub>`≤8.8 KB` 硬上限 · 零客户端补丁</sub> |
+
+> `agyfast4dsh` 在 DSH 中复用同一套核心算法，并进一步去掉了 MCP stdio 进程通信层，直接通过原生 Cordis 工具注册表运行。
 
 ---
 

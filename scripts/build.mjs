@@ -21,7 +21,13 @@ await build({
   sourcemap: false,
   legalComments: "none",
   banner: {
-    js: "// agyfast4dsh — Native DeepSeek Harness Plugin (bundled zero-dependency ESM)\n",
+    js: [
+      "// agyfast4dsh — Native DeepSeek Harness Plugin (bundled zero-dependency ESM)",
+      "// Derived from INK-Q/agy-fast (v0.3.5) — https://github.com/INK-Q/agy-fast",
+      "// Copyright (c) 2026 agy-fast contributors / Copyright (c) 2026 Aragamiz",
+      "// Licensed under the MIT License (see LICENSE).",
+      "",
+    ].join("\n"),
   },
 });
 
