@@ -36,12 +36,14 @@
     "dist/*.mjs",
     "cordis.patch.yml",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "docs/"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "test": "npm run build && node --test test/*.test.mjs",
+    "sync:target": "npm run build && node scripts/sync-target.mjs"
   },
   "keywords": [
     "deepseek-harness",

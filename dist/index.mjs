@@ -22278,7 +22278,7 @@ function wrapExecution(toolName, logger, exec, args, fn) {
   const startMs = Date.now();
   const argsSummary = logger?.enabled ? summarizeValue(args) : void 0;
   if (exec?.signal?.aborted) {
-    const out = { text: "Tool call aborted before execution.", isError: true };
+    const message = "Tool call aborted before execution.";
     logger?.log("tool:call", {
       tool: toolName,
       aborted: true,
@@ -22286,7 +22286,7 @@ function wrapExecution(toolName, logger, exec, args, fn) {
       isError: true,
       args: argsSummary
     });
-    return Promise.resolve(out);
+    return Promise.reject(new Error(message));
   }
   const cwdRes = resolveEffectiveCwd(args?.cwd, exec);
   if (!cwdRes.ok) {
@@ -22298,39 +22298,39 @@ function wrapExecution(toolName, logger, exec, args, fn) {
       error: cwdRes.error,
       args: argsSummary
     });
-    return Promise.resolve({ text: cwdRes.error, isError: true });
+    return Promise.reject(new Error(cwdRes.error));
   }
   return fn(cwdRes.cwd).then(
     (res) => {
-      const out = {
-        text: res.text,
-        isError: Boolean(res.isError)
-      };
+      const isError = Boolean(res.isError);
       logger?.log("tool:call", {
         tool: toolName,
         cwd: cwdRes.cwd,
         cwdSource: cwdRes.source,
         durationMs: Date.now() - startMs,
-        outputBytes: Buffer.byteLength(out.text, "utf8"),
-        isError: out.isError,
+        outputBytes: Buffer.byteLength(res.text, "utf8"),
+        isError,
         args: argsSummary
       });
-      return out;
+      if (isError) {
+        throw new Error(res.text);
+      }
+      return {
+        text: res.text,
+        isError: false
+      };
     },
     (err) => {
-      const message = err instanceof Error ? err.message : String(err);
+      const errorObj = err instanceof Error ? err : new Error(String(err));
       logger?.log("tool:error", {
         tool: toolName,
         cwd: cwdRes.cwd,
         cwdSource: cwdRes.source,
         durationMs: Date.now() - startMs,
-        error: message,
+        error: errorObj.message,
         args: argsSummary
       });
-      return {
-        text: `Error: ${message}`,
-        isError: true
-      };
+      throw errorObj;
     }
   );
 }

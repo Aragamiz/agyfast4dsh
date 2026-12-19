@@ -219,15 +219,17 @@ test("end-to-end tool execution, concurrency flags, session cwd, and abort guard
     assert.equal(applyEdits.isConcurrencySafe({}), false);
     assert.equal(runChecks.isConcurrencySafe({}), false);
 
-    // Pre-aborted signal returns structured error without running.
+    // Pre-aborted signal rejects so DSH dsh-tools classifies it as toolErrorResult.
     const ac = new AbortController();
     ac.abort();
-    const aborted = await batchSearch.execute(
-      { queries: [{ type: "glob", pattern: "*" }] },
-      { ...execCtx, signal: ac.signal },
+    await assert.rejects(
+      () =>
+        batchSearch.execute(
+          { queries: [{ type: "glob", pattern: "*" }] },
+          { ...execCtx, signal: ac.signal },
+        ),
+      /aborted/i,
     );
-    assert.equal(aborted.isError, true);
-    assert.match(aborted.text, /aborted/i);
 
     // batch_search using session cwd implicitly
     const searchRes = await batchSearch.execute(
@@ -417,4 +419,69 @@ test("debug mode writes structured JSONL events with safe arg summaries", async 
   assert.ok(events.some((e) => e.event === "plugin:dispose"));
 
   await fs.rm(ws, { recursive: true, force: true });
+});
+
+test("dsh-tools error contract: invalid args/cwd/failures throw while run_checks non-zero resolves", async () => {
+  const ws = await makeTempWorkspace();
+  const fake = createFakeContext();
+  const dispose = plugin.apply(fake.ctx);
+  const execCtx = { agent: { session: { header: { cwd: ws } } } };
+
+  try {
+    const batchSearch = fake.registered.get("batch_search");
+    const applyEdits = fake.registered.get("apply_edits");
+    const runChecks = fake.registered.get("run_checks");
+
+    // Non-string cwd must reject (triggers DSH toolErrorResult).
+    await assert.rejects(
+      () => batchSearch.execute({ cwd: 12345, queries: [{ type: "glob", pattern: "*" }] }, execCtx),
+      /'cwd' must be a string path/i,
+    );
+
+    // Non-existent cwd must reject.
+    await assert.rejects(
+      () =>
+        batchSearch.execute(
+          { cwd: path.join(ws, "does-not-exist"), queries: [{ type: "glob", pattern: "*" }] },
+          execCtx,
+        ),
+      /cwd does not exist/i,
+    );
+
+    // Tool-level validation/match errors (isError: true internally) must reject.
+    await assert.rejects(
+      () =>
+        applyEdits.execute(
+          {
+            edits: [
+              {
+                path: "src/app.ts",
+                hunks: [{ target: "MISSING_TARGET_STRING_XYZ", replacement: "x" }],
+              },
+            ],
+          },
+          execCtx,
+        ),
+      /MISSING_TARGET_STRING_XYZ|not found|no match/i,
+    );
+
+    // Command non-zero exit with complete diagnostic report must resolve normally (isError: false).
+    const checkFail = await runChecks.execute(
+      {
+        commands: [{ name: "exit2", command: 'node -e "console.error(\'diag-fail\'); process.exit(2)"' }],
+        outputMode: "compact",
+      },
+      execCtx,
+    );
+    assert.equal(checkFail.isError, false);
+    assert.match(checkFail.text, /FAIL/);
+    assert.match(checkFail.text, /diag-fail/);
+
+    // Verify package.json#files includes docs/
+    const pkg = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
+    assert.ok(Array.isArray(pkg.files) && pkg.files.includes("docs/"));
+  } finally {
+    dispose();
+    await fs.rm(ws, { recursive: true, force: true });
+  }
 });

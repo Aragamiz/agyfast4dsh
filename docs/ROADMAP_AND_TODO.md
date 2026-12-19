@@ -72,9 +72,9 @@
 - [ ] 同步运行副本与开发仓库最新构建，并在非排查期关闭测试 profile 中的 `debug: true`，避免 `debug.log` 持续写入。
 
 ### P1 — Beta 最小修补 & 打包规范化
-- [ ] **修复 F1（宿主错误吞并）**：改造 `src/tools.ts` 的 `wrapExecution`，对非法 `cwd`、预中止 `exec.signal.aborted`、未捕获异常及工具基础设施错误改为 `throw` 交给 DSH 管线；仅将“检查命令退出码非零但完整输出报告”保留为正常业务文本返回。
-- [ ] **补齐 F4 真实契约测试**：增加针对 DSH `dsh-tools` 输出与异常归一化管线的契约测试，替代纯 fake context 桩测试。
-- [ ] **修复 F5 打包与发布缺口**：将 `docs/` 加入 `package.json#files`；提供一键构建并同步本地测试目录的脚本；保持 `README.md` 与 `docs/README.en.md` 版本号与验证环境同步。
+- [x] **修复 F1（宿主错误吞并）**：改造 `src/tools.ts` 的 `wrapExecution`，对非法 `cwd`、预中止 `exec.signal.aborted`、未捕获异常及工具基础设施错误改为 `throw` 交给 DSH 管线；仅将“检查命令退出码非零但完整输出报告”保留为正常业务文本返回。
+- [x] **补齐 F4 真实契约测试**：增加针对 DSH `dsh-tools` 输出与异常归一化管线的契约测试，替代纯 fake context 桩测试。
+- [x] **修复 F5 打包与发布缺口**：将 `docs/` 加入 `package.json#files`；提供一键构建并同步本地测试目录的脚本（`scripts/sync-target.mjs`）；保持 `README.md` 与 `docs/README.en.md` 版本号与验证环境同步。
 - [ ] **选定并落地默认 MCP Bridge 路线**：对比路线 A（编排内置 `dsh-mcp-client`，零子进程维护）与路线 B（官方 `@modelcontextprotocol/client` 薄桥，保留裸名 + 并发标记 + 动态 cwd），作为后续默认稳定通道独立发布（与原生 Beta 通道物理隔离、运行期互斥）。
 
 ### P2 — Beta 差异化深化（或按需冻结）
