@@ -1,0 +1,17 @@
+# agyfast4dsh bundle patch for DeepSeek Harness (dsh).
+# NOTE: DSH replaces the whole `config` object per patch entry, so resolveConfig()
+# supplies defaults for every omitted key.
+# Invariant: row.id === exported plugin `name` ("agyfast4dsh") AND
+#            row.name === package.json `name` ("agyfast4dsh").
+- insert:
+    - id: agyfast4dsh
+      name: 'agyfast4dsh'
+      config:
+        enabled: true
+        toolPrefix: ''
+        injectRules: true
+        injectSnapshot: true
+        snapshotMaxBytes: 1500
+        snapshotTtlMs: 30000
+        maxOutputBytes: 8800
+        debug: false

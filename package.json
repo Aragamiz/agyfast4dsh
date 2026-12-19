@@ -1,0 +1,61 @@
+{
+  "name": "agyfast4dsh",
+  "version": "0.1.0",
+  "description": "Native DeepSeek Harness (dsh) plugin porting agy-fast: batched search, atomic multi-hunk edits, symbol-aware outlines/slices, concurrent checks, and cached workspace snapshots.",
+  "type": "module",
+  "author": "Aragamiz",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aragamiz/agyfast4dsh.git"
+  },
+  "homepage": "https://github.com/Aragamiz/agyfast4dsh#readme",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./dist/index.mjs",
+  "exports": {
+    ".": {
+      "default": "./dist/index.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "compatibility": {
+      "dsh": ">=0.2.0 <0.4.0",
+      "profiles": [
+        "desktop",
+        "web"
+      ]
+    }
+  },
+  "files": [
+    "dist/*.mjs",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "agy-fast",
+    "performance",
+    "batch",
+    "search",
+    "edit"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}

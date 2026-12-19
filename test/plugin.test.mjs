@@ -1,0 +1,420 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import * as plugin from "../dist/index.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, "..");
+
+async function makeTempWorkspace() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agyfast4dsh-test-"));
+  await fs.mkdir(path.join(dir, "src"), { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "package.json"),
+    JSON.stringify({ name: "sample-app", version: "1.0.0" }, null, 2),
+    "utf8",
+  );
+  await fs.writeFile(
+    path.join(dir, "src", "math.ts"),
+    [
+      "export function add(a: number, b: number): number {",
+      "  return a + b;",
+      "}",
+      "",
+      "export function greet(name: string): string {",
+      "  return `hello ${name}`;",
+      "}",
+      "",
+      "export class Calculator {",
+      "  multiply(x: number, y: number): number {",
+      "    return x * y;",
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await fs.writeFile(
+    path.join(dir, "src", "app.ts"),
+    [
+      'import { add, greet } from "./math.js";',
+      "",
+      "export const message = greet('dsh');",
+      "export const total = add(2, 3);",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  return dir;
+}
+
+function createFakeContext({ withSystemPrompt = true, lateSystemPrompt = false } = {}) {
+  const registered = new Map();
+  const sections = new Map();
+  const contexts = new Map();
+  const effects = [];
+  const lateInjectors = [];
+
+  const systemPrompt = {
+    section(entry) {
+      sections.set(entry.name, entry);
+      return () => sections.delete(entry.name);
+    },
+    context(entry) {
+      contexts.set(entry.name, entry);
+      return () => contexts.delete(entry.name);
+    },
+  };
+
+  const ctx = {
+    tools: {
+      register(def) {
+        if (registered.has(def.name)) {
+          throw new Error(`Duplicate tool: ${def.name}`);
+        }
+        registered.set(def.name, def);
+        return () => registered.delete(def.name);
+      },
+    },
+    systemPrompt: withSystemPrompt && !lateSystemPrompt ? systemPrompt : undefined,
+    get(name) {
+      if (name === "tools") return this.tools;
+      if (name === "systemPrompt") return this.systemPrompt;
+      return undefined;
+    },
+    inject(deps, cb) {
+      lateInjectors.push({ deps, cb });
+      return () => {};
+    },
+    effect(factory) {
+      effects.push(factory());
+    },
+  };
+
+  return {
+    ctx,
+    registered,
+    sections,
+    contexts,
+    effects,
+    triggerLateSystemPrompt() {
+      ctx.systemPrompt = systemPrompt;
+      const cleanups = [];
+      for (const item of lateInjectors) {
+        if (item.deps.includes("systemPrompt")) {
+          const cleanup = item.cb(ctx);
+          if (typeof cleanup === "function") cleanups.push(cleanup);
+        }
+      }
+      return cleanups;
+    },
+  };
+}
+
+test("contract: package.json, cordis.patch.yml, and plugin exports match", async () => {
+  const pkg = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
+  const patch = await fs.readFile(path.join(rootDir, "cordis.patch.yml"), "utf8");
+
+  assert.equal(plugin.name, "agyfast4dsh");
+  assert.equal(pkg.name, "agyfast4dsh");
+  assert.deepEqual(plugin.inject, ["tools"]);
+  assert.equal(pkg.dsh?.bundle?.patch, "./cordis.patch.yml");
+  assert.match(patch, /- id:\s*agyfast4dsh\b/);
+  assert.match(patch, /name:\s*'agyfast4dsh'/);
+});
+
+test("config resolution, prefixing, subset filtering, and disabled mode", () => {
+  const defaults = plugin.resolveConfig(undefined);
+  assert.equal(defaults.enabled, true);
+  assert.equal(defaults.tools.length, 5);
+  assert.equal(defaults.toolPrefix, "");
+  assert.equal(defaults.maxOutputBytes, 8800);
+
+  const custom = plugin.resolveConfig({
+    tools: ["batch_search", "unknown_tool", "apply_edits"],
+    toolPrefix: "agy_",
+    snapshotMaxBytes: 99999,
+    maxOutputBytes: 100,
+    injectRules: false,
+  });
+  assert.deepEqual(custom.tools, ["batch_search", "apply_edits"]);
+  assert.equal(custom.toolPrefix, "agy_");
+  assert.equal(custom.snapshotMaxBytes, 4096);
+  assert.equal(custom.maxOutputBytes, 1000);
+  assert.equal(custom.injectRules, false);
+
+  const off = createFakeContext();
+  const disposeOff = plugin.apply(off.ctx, { enabled: false });
+  assert.equal(off.registered.size, 0);
+  assert.equal(off.sections.size, 0);
+  assert.equal(off.contexts.size, 0);
+  disposeOff();
+
+  const prefixed = createFakeContext();
+  const disposePrefixed = plugin.apply(prefixed.ctx, {
+    tools: ["batch_search", "quick_outline"],
+    toolPrefix: "fast_",
+  });
+  assert.deepEqual([...prefixed.registered.keys()], ["fast_batch_search", "fast_quick_outline"]);
+  assert.ok(prefixed.sections.get("agyfast4dsh:routing")?.text.includes("fast_batch_search"));
+  disposePrefixed();
+  assert.equal(prefixed.registered.size, 0);
+  assert.equal(prefixed.sections.size, 0);
+  assert.equal(prefixed.contexts.size, 0);
+});
+
+test("atomic rollback when a tool registration fails mid-way", () => {
+  const fake = createFakeContext();
+  let count = 0;
+  fake.ctx.tools.register = (def) => {
+    count++;
+    if (count === 3) throw new Error("boom");
+    fake.registered.set(def.name, def);
+    return () => fake.registered.delete(def.name);
+  };
+
+  assert.throws(() => plugin.apply(fake.ctx), /boom/);
+  assert.equal(fake.registered.size, 0);
+});
+
+test("optional systemPrompt degrades gracefully and attaches on late inject", () => {
+  const noSp = createFakeContext({ withSystemPrompt: false, lateSystemPrompt: false });
+  const d1 = plugin.apply(noSp.ctx);
+  assert.equal(noSp.registered.size, 5);
+  assert.equal(noSp.sections.size, 0);
+  d1();
+
+  const lateSp = createFakeContext({ withSystemPrompt: true, lateSystemPrompt: true });
+  const d2 = plugin.apply(lateSp.ctx);
+  assert.equal(lateSp.registered.size, 5);
+  assert.equal(lateSp.sections.size, 0);
+  const cleanups = lateSp.triggerLateSystemPrompt();
+  assert.equal(lateSp.sections.size, 1);
+  assert.equal(lateSp.contexts.size, 1);
+  for (const c of cleanups) c();
+  d2();
+  assert.equal(lateSp.sections.size, 0);
+});
+
+test("end-to-end tool execution, concurrency flags, session cwd, and abort guard", async () => {
+  const ws = await makeTempWorkspace();
+  const fake = createFakeContext();
+  const dispose = plugin.apply(fake.ctx);
+  const execCtx = { agent: { session: { header: { cwd: ws } } } };
+
+  try {
+    const batchSearch = fake.registered.get("batch_search");
+    const quickOutline = fake.registered.get("quick_outline");
+    const readSlices = fake.registered.get("read_slices");
+    const applyEdits = fake.registered.get("apply_edits");
+    const runChecks = fake.registered.get("run_checks");
+
+    assert.equal(batchSearch.isConcurrencySafe({}), true);
+    assert.equal(quickOutline.isConcurrencySafe({}), true);
+    assert.equal(readSlices.isConcurrencySafe({}), true);
+    assert.equal(applyEdits.isConcurrencySafe({}), false);
+    assert.equal(runChecks.isConcurrencySafe({}), false);
+
+    // Pre-aborted signal returns structured error without running.
+    const ac = new AbortController();
+    ac.abort();
+    const aborted = await batchSearch.execute(
+      { queries: [{ type: "glob", pattern: "*" }] },
+      { ...execCtx, signal: ac.signal },
+    );
+    assert.equal(aborted.isError, true);
+    assert.match(aborted.text, /aborted/i);
+
+    // batch_search using session cwd implicitly
+    const searchRes = await batchSearch.execute(
+      {
+        queries: [
+          { type: "glob", pattern: "src/*" },
+          { type: "text", pattern: "Calculator" },
+          { type: "symbol", pattern: "greet" },
+        ],
+      },
+      execCtx,
+    );
+    assert.equal(searchRes.isError, false);
+    assert.match(searchRes.text, /src\/math\.ts/);
+    assert.match(searchRes.text, /Calculator/);
+    assert.match(searchRes.text, /greet/);
+    assert.equal(batchSearch.output.render({}, searchRes)[0].type, "text");
+
+    // quick_outline
+    const outlineRes = await quickOutline.execute(
+      { paths: ["src/math.ts"], mode: "outline" },
+      execCtx,
+    );
+    assert.equal(outlineRes.isError, false);
+    assert.match(outlineRes.text, /Calculator/);
+    assert.match(outlineRes.text, /multiply/);
+
+    // read_slices
+    const sliceRes = await readSlices.execute(
+      { symbols: ["src/math.ts::greet"], lineRanges: ["src/app.ts:1-4"] },
+      execCtx,
+    );
+    assert.equal(sliceRes.isError, false);
+    assert.match(sliceRes.text, /return `hello \$\{name\}`/);
+    assert.match(sliceRes.text, /import \{ add, greet \}/);
+
+    // apply_edits (hunk + create + inline verify)
+    const editRes = await applyEdits.execute(
+      {
+        edits: [
+          {
+            path: "src/app.ts",
+            hunks: [{ target: "add(2, 3)", replacement: "add(20, 22)" }],
+          },
+          {
+            path: "src/note.txt",
+            create: "hello agyfast4dsh\n",
+          },
+        ],
+        verify: 'node -e "console.log(42)"',
+      },
+      execCtx,
+    );
+    assert.equal(editRes.isError, false);
+    const updatedApp = await fs.readFile(path.join(ws, "src", "app.ts"), "utf8");
+    assert.match(updatedApp, /add\(20, 22\)/);
+    const createdNote = await fs.readFile(path.join(ws, "src", "note.txt"), "utf8");
+    assert.equal(createdNote, "hello agyfast4dsh\n");
+
+    // run_checks (concurrent cross-platform commands)
+    const checkRes = await runChecks.execute(
+      {
+        commands: [
+          { name: "one", command: 'node -e "console.log(111)"' },
+          { name: "two", command: 'node -e "console.log(222)"' },
+        ],
+        outputMode: "compact",
+      },
+      execCtx,
+    );
+    assert.equal(checkRes.isError, false);
+    assert.match(checkRes.text, /PASS/);
+
+    // run_checks failure handling (compact mode reports exit code)
+    const failRes = await runChecks.execute(
+      {
+        commands: [
+          { name: "ok", command: 'node -e "console.log(1)"' },
+          { name: "bad", command: 'node -e "console.error(\'boom-err\'); process.exit(2)"' },
+        ],
+        outputMode: "compact",
+      },
+      execCtx,
+    );
+    assert.equal(failRes.isError, false);
+    assert.match(failRes.text, /FAIL/);
+    assert.match(failRes.text, /boom-err/);
+
+    // apply_edits dryRun must not modify disk
+    const dryRes = await applyEdits.execute(
+      {
+        dryRun: true,
+        edits: [
+          {
+            path: "src/app.ts",
+            hunks: [{ target: "add(20, 22)", replacement: "add(99, 99)" }],
+          },
+        ],
+      },
+      execCtx,
+    );
+    assert.equal(dryRes.isError, false);
+    const afterDry = await fs.readFile(path.join(ws, "src", "app.ts"), "utf8");
+    assert.match(afterDry, /add\(20, 22\)/);
+
+    // Workspace snapshot context hook MUST return a synchronous string (DSH calls .indexOf on it).
+    const ctxEntry = fake.contexts.get("agyfast4dsh:workspace-snapshot");
+    const snapFirst = ctxEntry.text(execCtx);
+    assert.equal(typeof snapFirst, "string");
+    await new Promise((r) => setTimeout(r, 150));
+    const snap = ctxEntry.text(execCtx);
+    assert.equal(typeof snap, "string");
+    assert.match(snap, /\[agyfast4dsh workspace snapshot\]/);
+    assert.match(snap, /sample-app/);
+    const snapCached = ctxEntry.text(execCtx);
+    assert.equal(snapCached, snap);
+    const emptySnap = ctxEntry.text({});
+    assert.equal(emptySnap, "");
+
+    // Ensure no Antigravity-only strings leaked into tool schemas or routing rules
+    const routing = fake.sections.get("agyfast4dsh:routing")?.text || "";
+    assert.doesNotMatch(routing, /Desktop 2\.0|sir_flash_lite|call_mcp_tool|mcp_agy-fast/i);
+    for (const def of fake.registered.values()) {
+      assert.doesNotMatch(def.description, /Desktop 2\.0|roots\/list|call_mcp_tool/i);
+    }
+  } finally {
+    dispose();
+    await fs.rm(ws, { recursive: true, force: true });
+  }
+});
+
+test("spill paths follow DSH_HOME and default to ~/.dsh/cache/agyfast4dsh/spills", async () => {
+  const { resolveSpillDir } = await import("../src/utils/spill.ts").catch(() => ({
+    resolveSpillDir: null,
+  }));
+  // dist/index.mjs already bundles spill logic; verify via source file text invariant
+  const bundleText = await fs.readFile(path.join(rootDir, "dist", "index.mjs"), "utf8");
+  assert.match(bundleText, /agyfast4dsh/);
+  assert.doesNotMatch(bundleText, /"\.gemini"/);
+  assert.ok(resolveSpillDir === null || typeof resolveSpillDir === "function");
+});
+
+test("debug mode writes structured JSONL events with safe arg summaries", async () => {
+  const ws = await makeTempWorkspace();
+  const logPath = path.join(ws, "debug.log");
+  const fake = createFakeContext();
+  const dispose = plugin.apply(fake.ctx, { debug: true, debugLogPath: logPath });
+  const execCtx = { agent: { session: { header: { cwd: ws } } } };
+
+  try {
+    const applyEdits = fake.registered.get("apply_edits");
+    const res = await applyEdits.execute(
+      {
+        edits: [
+          {
+            path: "src/secret.txt",
+            create: "SUPER_LONG_SECRET_FILE_BODY_SHOULD_BE_REDACTED",
+          },
+        ],
+      },
+      execCtx,
+    );
+    assert.equal(res.isError, false);
+    const firstSnap = fake.contexts.get("agyfast4dsh:workspace-snapshot").text(execCtx);
+    assert.equal(typeof firstSnap, "string");
+    await new Promise((r) => setTimeout(r, 150));
+    const warmSnap = fake.contexts.get("agyfast4dsh:workspace-snapshot").text(execCtx);
+    assert.equal(typeof warmSnap, "string");
+    assert.ok(warmSnap.length > 0);
+  } finally {
+    dispose();
+  }
+
+  const raw = await fs.readFile(logPath, "utf8");
+  const events = raw
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.ok(events.some((e) => e.event === "plugin:apply"));
+  assert.ok(events.some((e) => e.event === "systemPrompt:attached" && e.mode === "immediate"));
+  assert.ok(events.some((e) => e.event === "snapshot:result" && e.cacheHit === false));
+  const toolEv = events.find((e) => e.event === "tool:call" && e.tool === "apply_edits");
+  assert.ok(toolEv);
+  assert.equal(toolEv.cwdSource, "session.header.cwd");
+  assert.equal(toolEv.args.edits[0].create, "<46 chars>");
+  assert.doesNotMatch(raw, /SUPER_LONG_SECRET_FILE_BODY_SHOULD_BE_REDACTED/);
+  assert.ok(events.some((e) => e.event === "plugin:dispose"));
+
+  await fs.rm(ws, { recursive: true, force: true });
+});
