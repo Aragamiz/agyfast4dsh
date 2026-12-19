@@ -1,15 +1,16 @@
 <div align="center">
 
-# agyfast4dsh
+# agyfast4dsh `(Beta)`
 
-**面向 DeepSeek Harness (`dsh`) 的原生批量工具加速插件**
+**面向 DeepSeek Harness (`dsh`) 的原生批量工具加速插件（Beta 持续更新中）**
 
-**简体中文（当前）** | [English](./docs/README.en.md)
+**简体中文（当前）** | [English](./docs/README.en.md) · [演进归总与 TODO](./docs/ROADMAP_AND_TODO.md)
 
 批量搜索 (`batch_search`) · 原子多文件编辑 (`apply_edits`) · 符号大纲与骨架 (`quick_outline`) · 按需片段读取 (`read_slices`) · 并发命令检查 (`run_checks`) · 同步缓存工作区快照 · 结构化调试日志
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.1.0-0f172a?style=flat-square" alt="Version 0.1.0" />
+  <img src="https://img.shields.io/badge/Version-0.1.0--beta-f59e0b?style=flat-square" alt="Version 0.1.0-beta" />
+  <img src="https://img.shields.io/badge/Status-Beta%20%7C%20Active%20Updates-ea580c?style=flat-square" alt="Status: Beta Active Updates" />
   <img src="https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.x-3186ff?style=flat-square" alt="DSH Compatibility" />
   <img src="https://img.shields.io/badge/Node-%3E%3D20.0.0-1e293b?style=flat-square" alt="Node >= 20" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-1e293b?style=flat-square" alt="Platform" />
@@ -19,10 +20,18 @@
 
 </div>
 
+> [!WARNING]
+> **Beta 状态与持续演进说明**
+>
+> - 本项目当前处于 **Beta 阶段且仍在持续更新中**：5 个核心工具与工作区快照已在 DSH `0.3.0-rc.x` 真实会话中验证可用，但部分 DSH 宿主契约（如宿主级错误分类传播、动态 `workingDirectory` 跟随、`exec.signal` 运行中透传等）仍在持续对齐完善中。
+> - 后续规划为 **双模式演进路线**（默认通道：零第三方依赖的自动配置 MCP Bridge 接入上游 `agy-fast`；可选 Beta 通道：当前深度原生同进程适配，**两种模式严格互斥，切勿双开**）。详细审查归总与开发计划见 [**演进归总与 TODO（`docs/ROADMAP_AND_TODO.md`）**](./docs/ROADMAP_AND_TODO.md)。
+> - **更新 / 卸载 / 切换模式不影响已有对话**：本插件不拥有 DSH 会话存储，也未注册消息投影（`registerMessageProjection`）；在对话轮次间隙正常更新、卸载或切换模式**不会损坏已有历史记录，也无需重开会话**（详见下方 [更新、卸载与对话安全说明](#更新卸载与对话安全说明)）。
+
 > **致谢与独立运行声明**
 >
 > - 本插件基于开源项目 [**`INK-Q/agy-fast`**](https://github.com/INK-Q/agy-fast)（`v0.3.5`，MIT 协议）核心逻辑移植构建，将上游经过实战验证的批处理加速引擎以 **DeepSeek Harness (`dsh`)** 原生 Cordis `ctx.tools.register` 形式接入。
-> - **无需安装 Google Antigravity，也无需另行安装 `agy-fast` 即可在 DSH 中独立运行**（核心模块已内置打包至 `dist/index.mjs`，零运行时依赖、零 MCP 子进程开销；若你同时使用 Antigravity，请另行为其安装上游原版 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)）。
+> - **当前原生 Beta 版无需安装 Google Antigravity，也无需另行安装 `agy-fast` 即可在 DSH 中独立运行**（核心模块已内置打包至 `dist/index.mjs`，零运行时依赖、零 MCP 子进程开销；若你同时使用 Antigravity，请另行为其安装上游原版 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)）。
+> - *注：后续演进的“默认 MCP Bridge 通道”将直接复用用户本机独立安装的 `agy-fast`（`dist/mcp-server.mjs`），以零源码同步负担跟进上游更新。*
 
 ---
 
@@ -46,7 +55,7 @@
 - **零运行时依赖与零构建脚本**：单文件 ESM 产物 `dist/index.mjs`，无需 `node-pty` 等原生编译依赖，不会触发 pnpm 11 的 `ERR_PNPM_IGNORED_BUILDS`。
 - **不依赖 Antigravity**：已移除 `.gemini` 默认路径、MCP 宿主兼容层与 Antigravity 专属提示词；溢出缓存与调试日志统一写入 `$DSH_HOME/cache/agyfast4dsh/`。
 - **可选 `systemPrompt` 集成**：自动注入精简路由规则（`agyfast4dsh:routing`）与**同步缓存**工作区快照（`agyfast4dsh:workspace-snapshot`，冷扫异步后台刷新，绝不阻塞或触发 `text.indexOf is not a function`）。若宿主缺少 `systemPrompt`，工具仍正常注册运行。
-- **跨平台实测验证**：已在 Windows（Node `v26.14.0`）、Linux Debian Trixie（Node `v20.19.2`）、真实 `@deepseek-ai/cordis@4.0.1` 内核以及 DeepSeek Harness `0.3.0-rc.2` Desktop/Web 宿主完成端到端实测。
+- **跨平台实测验证**：已在 Windows（Node `v26.14.0`）、Linux Debian Trixie（Node `v20.19.2`）、真实 `@deepseek-ai/cordis@4.0.1` 内核以及 DeepSeek Harness `0.3.0-rc.2` / `0.3.0-rc.4` Desktop/Web 宿主完成端到端实测。
 - **可观测调试模式**：支持 `debug: true` / `AGYFAST4DSH_DEBUG=1` 输出脱敏 JSONL 诊断日志（1 MiB 自动轮转）。
 
 ---
@@ -129,6 +138,24 @@
 - **已知偶发行为**：少数模型可能偶发将 `apply_edits.edits` 传为 JSON 字符串而非数组，此时工具会明确返回格式校验错误，模型下一轮改传数组即可自动恢复。
 
 </details>
+
+---
+
+## 更新、卸载与对话安全说明
+
+- **不影响已有对话历史**：`agyfast4dsh` 仅在运行期向 DSH 注册 5 个工具与 2 段 `systemPrompt` 提示词，**不拥有或改写 DSH 会话存储，也不注册消息投影（`ctx.sessions.registerMessageProjection`）**。
+- **卸载与更新均安全**：在**对话轮次间隙**通过 DSH 正常更新或卸载本插件，不会损坏已有会话记录，也不需要重开对话；DSH 会自动记录新的请求头工具表快照，旧轮次完整保留。若模型在新轮次误调已卸载的工具，DSH 会返回普通工具错误 `unknown tool`，不会引发宿主崩溃。
+- **与上下文压缩插件完全解耦**：与 `billion-context` 等出站上下文压缩层互相独立；更新、卸载或切换 `agyfast4dsh` 模式时，**无需清空、重置或重启 `billion-context`**（仅首轮可能因工具表变化触发一次常规前缀缓存重算）。
+- **操作注意事项**：
+  1. 请勿在 `apply_edits` / `run_checks` 正在执行中途强行删除插件目录或杀进程；
+  2. 卸载后缓存目录 `~/.dsh/cache/agyfast4dsh/`（含 `debug.log` 与 `spills/`）及 profile 中手写的 `agyfast4dsh` 覆盖块会被保留，不影响启动，可按需手动清理；
+  3. 后续若启用默认 MCP Bridge 与原生 Beta 双通道方案，**切勿在同一 profile 中同时启用两者**（先停用旧模式，再启用新模式）。
+
+## 当前 Beta 已知边界（持续优化中）
+
+- **定位为本机可信项目工具**：直接调用本机 Node `fs` 与 `child_process`，暂未接入 DSH 受管 `ctx.fs` 沙箱与远程执行主机（`exec.host`）。
+- **默认工作目录**：当前默认基于不可变的初始项目根（`session.header.cwd`），尚未接入 DSH 动态 `workingDirectory` 服务；在会话内切换子目录时建议显式传入绝对 `cwd`。
+- **错误语义与运行中取消**：宿主级失败分类传播（`F1`）与 `exec.signal` 运行中透传（`F3`）已列入 [**演进归总与 TODO**](./docs/ROADMAP_AND_TODO.md) 后续迭代计划。
 
 ---
 

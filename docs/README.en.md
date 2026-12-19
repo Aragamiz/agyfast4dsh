@@ -1,15 +1,16 @@
 <div align="center">
 
-# agyfast4dsh
+# agyfast4dsh `(Beta)`
 
-**Native batched tool accelerator plugin for DeepSeek Harness (`dsh`)**
+**Native batched tool accelerator plugin for DeepSeek Harness (`dsh`) — Beta & Actively Updated**
 
-[简体中文](../README.md) | **English (Current)**
+[简体中文](../README.md) | **English (Current)** · [Roadmap & TODO](./ROADMAP_AND_TODO.md)
 
 `batch_search` · `apply_edits` · `quick_outline` · `read_slices` · `run_checks` · Cached sync workspace snapshots · Structured debug logging
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.1.0-0f172a?style=flat-square" alt="Version 0.1.0" />
+  <img src="https://img.shields.io/badge/Version-0.1.0--beta-f59e0b?style=flat-square" alt="Version 0.1.0-beta" />
+  <img src="https://img.shields.io/badge/Status-Beta%20%7C%20Active%20Updates-ea580c?style=flat-square" alt="Status: Beta Active Updates" />
   <img src="https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.x-3186ff?style=flat-square" alt="DSH Compatibility" />
   <img src="https://img.shields.io/badge/Node-%3E%3D20.0.0-1e293b?style=flat-square" alt="Node >= 20" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-1e293b?style=flat-square" alt="Platform" />
@@ -19,10 +20,17 @@
 
 </div>
 
+> [!WARNING]
+> **Beta Status & Active Development**
+>
+> - This plugin is currently in **Beta and actively evolving**: all 5 tools and cached workspace snapshots are verified working in live DeepSeek Harness `0.3.0-rc.x` sessions, while deeper DSH host-contract alignment (host-level error propagation, dynamic `workingDirectory`, in-flight `exec.signal` forwarding) is tracked for upcoming releases.
+> - Planned dual-channel roadmap: an auto-configured **MCP Bridge** (default, connecting to upstream `agy-fast` without duplicating core source) plus this optional **Native Beta** channel (**mutually exclusive — never enable both in the same profile**). See [Roadmap & TODO](./ROADMAP_AND_TODO.md).
+> - **Updating, uninstalling, or switching modes does NOT affect existing conversations**: `agyfast4dsh` owns no DSH session storage and registers no `registerMessageProjection`. Existing transcripts stay intact without restarting or migrating sessions.
+
 > **Upstream Attribution & Standalone Runtime Note**
 >
 > - Ported from [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) (`v0.3.5`, MIT License) and adapted natively for **DeepSeek Harness (`dsh`)** via Cordis `ctx.tools.register`.
-> - **Does not require Google Antigravity or a separate `agy-fast` installation** — the core engine is bundled directly into `dist/index.mjs` with zero runtime dependencies and zero MCP subprocess overhead. (If you also use Google Antigravity, install upstream [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) separately for Antigravity.)
+> - **This Native Beta build does not require Google Antigravity or a separate `agy-fast` installation** — the core engine is bundled directly into `dist/index.mjs` with zero runtime dependencies and zero MCP subprocess overhead. (If you also use Google Antigravity, install upstream [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) separately for Antigravity.)
 
 ---
 
@@ -79,6 +87,13 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
         maxOutputBytes: 8800
         debug: false
 ```
+
+## Update, Uninstall & Conversation Safety
+
+- **Zero impact on existing conversations**: `agyfast4dsh` registers runtime tools and `systemPrompt` sections only — it never owns or mutates DSH session logs and does not call `ctx.sessions.registerMessageProjection()`.
+- **Safe updates & uninstalls**: Updating, uninstalling, or switching between Native Beta and MCP Bridge between turns leaves prior conversation history completely intact. If a model later references a removed tool name, DSH returns a standard `unknown tool` error without crashing.
+- **Decoupled from context compressors**: Independent from outbound context layers such as `billion-context`; uninstalling or switching `agyfast4dsh` never requires resetting or restarting them.
+- **Known Beta boundaries**: Runs directly against local Node `fs`/`child_process` (not DSH managed `ctx.fs` / remote `exec.host`), defaults `cwd` to the immutable `session.header.cwd` (pass explicit `cwd` across sub-projects), and tracks host-level error throwing (`F1`) and in-flight `exec.signal` propagation (`F3`) in [Roadmap & TODO](./ROADMAP_AND_TODO.md).
 
 ## Development
 
