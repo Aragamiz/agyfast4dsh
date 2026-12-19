@@ -96,8 +96,9 @@
 
 ---
 
-## 配置项（`cordis.patch.yml`）
+## 配置项与客户端 UI 说明
 
+> **客户端 UI 现状**：当前 `v0.1.0-beta` 保持零运行时依赖，**暂未在 DSH 客户端「设置」界面提供独立的可视化设置面板**（未接入 `./client` UI 扩展）。所有配置项均通过当前 profile 的 **`cordis.patch.yml`**（例如 `~/.dsh/profiles/desktop/cordis.patch.yml`）或环境变量调整，修改后重载插件即可生效。  
 > 注意：DSH patch 会整体替换条目的 `config` 对象；缺省键将由 `resolveConfig()` 自动回落默认值。
 
 ```yaml

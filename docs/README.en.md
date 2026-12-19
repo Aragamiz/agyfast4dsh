@@ -71,7 +71,9 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
 
 ---
 
-## Configuration (`cordis.patch.yml`)
+## Configuration & Client UI
+
+> **Client UI status**: To remain zero-dependency in `v0.1.0-beta`, `agyfast4dsh` **does not currently expose a graphical settings form inside the DSH client Settings UI** (no `./client` UI bundle yet). Adjust all options via your profile's **`cordis.patch.yml`** (e.g., `~/.dsh/profiles/desktop/cordis.patch.yml`) or environment variables; omitted keys fall back to `resolveConfig()` defaults.
 
 ```yaml
 - insert:
