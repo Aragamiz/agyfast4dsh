@@ -68,7 +68,7 @@ interface BrowserGlobalLike {
   navigator?: { language?: string };
   fetch?: (
     url: string,
-    init?: { method?: string; headers?: Record<string, string>; body?: string },
+    init?: { method?: string; cache?: string; headers?: Record<string, string>; body?: string },
   ) => Promise<{
     ok: boolean;
     status: number;
@@ -329,7 +329,10 @@ if (g.__ModuleLoader__ && typeof g.__ModuleLoader__.load === "function") {
           }
           setLoading(true);
           setError(null);
-          g.fetch(SETTINGS_PATH)
+          g.fetch(SETTINGS_PATH, {
+            cache: "no-store",
+            headers: { accept: "application/json" },
+          })
             .then((res) => readJson(res).then((body) => ({ ok: res.ok, status: res.status, body })))
             .then(({ ok, status, body }) => {
               setLoading(false);

@@ -207,7 +207,10 @@
             }
             setLoading(true);
             setError(null);
-            g.fetch(SETTINGS_PATH).then((res) => readJson(res).then((body) => ({ ok: res.ok, status: res.status, body }))).then(({ ok, status, body }) => {
+            g.fetch(SETTINGS_PATH, {
+              cache: "no-store",
+              headers: { accept: "application/json" }
+            }).then((res) => readJson(res).then((body) => ({ ok: res.ok, status: res.status, body }))).then(({ ok, status, body }) => {
               setLoading(false);
               if (!ok || !body) {
                 setError(String(body?.error || `${t.loadFailed} (HTTP ${status})`));
