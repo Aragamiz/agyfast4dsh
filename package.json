@@ -1,7 +1,7 @@
 {
   "name": "agyfast4dsh",
   "version": "0.1.0-beta.3",
-  "description": "DeepSeek Harness (dsh) plugin for agy-fast: auto-configured official dsh-mcp-client bridge + zero-dep native Beta engine, cached workspace snapshots, and client Settings UI.",
+  "description": "把agyfast引入并适配dsh。通过合并多种编辑搜索和调用为单次本地调用，并在会话启动时一次性注入 <50 ms 的工作区快照，显著降低任务耗时、Token 折算额度与上传流量——仅基于官方扩展接口运行，不修改客户端程序，不影响上下文。",
   "type": "module",
   "author": "Aragamiz",
   "license": "MIT",

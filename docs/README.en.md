@@ -2,7 +2,7 @@
 
 # agyfast4dsh `(Beta)`
 
-**Auto-configured `agy-fast` plugin for DeepSeek Harness (`dsh`) — Official MCP Auto-Connect + Native Beta + Client Settings UI**
+**Brings and adapts `agy-fast` for DeepSeek Harness (`dsh`). Combines multi-file edits, searches, and shell/outline calls into single local invocations and injects a `<50 ms` workspace snapshot on session start, significantly reducing task latency, token quota usage, and upload traffic — runs strictly via official extension APIs without patching the client or altering conversation context.**
 
 [简体中文](../README.md) | **English (Current)** · [Changelog](../CHANGELOG.md) · [Roadmap & TODO](./ROADMAP_AND_TODO.md)
 

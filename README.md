@@ -2,7 +2,7 @@
 
 # agyfast4dsh `(Beta)`
 
-**面向 DeepSeek Harness (`dsh`) 的 `agy-fast` 自动配置插件（官方 MCP 自动连接 + 独立原生 Beta + 客户端设置面板）**
+**把agyfast引入并适配dsh。通过合并多种编辑搜索和调用为单次本地调用，并在会话启动时一次性注入 <50 ms 的工作区快照，显著降低任务耗时、Token 折算额度与上传流量——仅基于官方扩展接口运行，不修改客户端程序，不影响上下文。**
 
 **简体中文（当前）** | [English](./docs/README.en.md) · [更新日志](./CHANGELOG.md) · [演进归总与 TODO](./docs/ROADMAP_AND_TODO.md)
 
