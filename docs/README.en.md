@@ -2,14 +2,14 @@
 
 # agyfast4dsh `(Beta)`
 
-**Native batched tool accelerator plugin for DeepSeek Harness (`dsh`) — Beta & Actively Updated**
+**Auto-configured `agy-fast` plugin for DeepSeek Harness (`dsh`) — Official MCP Auto-Connect + Native Beta + Client Settings UI**
 
-[简体中文](../README.md) | **English (Current)** · [Roadmap & TODO](./ROADMAP_AND_TODO.md)
+[简体中文](../README.md) | **English (Current)** · [Changelog](../CHANGELOG.md) · [Roadmap & TODO](./ROADMAP_AND_TODO.md)
 
-`batch_search` · `apply_edits` · `quick_outline` · `read_slices` · `run_checks` · Cached sync workspace snapshots · Structured debug logging
+`batch_search` · `apply_edits` · `quick_outline` · `read_slices` · `run_checks` · Cached sync workspace snapshots · DSH Settings UI
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.1.0--beta-f59e0b?style=flat-square" alt="Version 0.1.0-beta" />
+  <img src="https://img.shields.io/badge/Version-0.1.0--beta.2-f59e0b?style=flat-square" alt="Version 0.1.0-beta.2" />
   <img src="https://img.shields.io/badge/Status-Beta%20%7C%20Active%20Updates-ea580c?style=flat-square" alt="Status: Beta Active Updates" />
   <img src="https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.x-3186ff?style=flat-square" alt="DSH Compatibility" />
   <img src="https://img.shields.io/badge/Node-%3E%3D20.0.0-1e293b?style=flat-square" alt="Node >= 20" />
@@ -20,23 +20,19 @@
 
 </div>
 
-> [!WARNING]
-> **Beta Status & Active Development**
+> [!NOTE]
+> **`v0.1.0-beta.2` Dual-Mode Architecture & Safety**
 >
-> - This plugin is currently in **Beta and actively evolving**: all 5 tools and cached workspace snapshots are verified working in live DeepSeek Harness `0.3.0-rc.x` sessions, while deeper DSH host-contract alignment (host-level error propagation, dynamic `workingDirectory`, in-flight `exec.signal` forwarding) is tracked for upcoming releases.
-> - Planned dual-channel roadmap: an auto-configured **MCP Bridge** (default, connecting to upstream `agy-fast` without duplicating core source) plus this optional **Native Beta** channel (**mutually exclusive — never enable both in the same profile**). See [Roadmap & TODO](./ROADMAP_AND_TODO.md).
-> - **Updating, uninstalling, or switching modes does NOT affect existing conversations**: `agyfast4dsh` owns no DSH session storage and registers no `registerMessageProjection`. Existing transcripts stay intact without restarting or migrating sessions.
-
-> **Upstream Attribution & Standalone Runtime Note**
->
-> - Ported from [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) (`v0.3.5`, MIT License) and adapted natively for **DeepSeek Harness (`dsh`)** via Cordis `ctx.tools.register`.
-> - **This Native Beta build does not require Google Antigravity or a separate `agy-fast` installation** — the core engine is bundled directly into `dist/index.mjs` with zero runtime dependencies and zero MCP subprocess overhead. (If you also use Google Antigravity, install upstream [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) separately for Antigravity.)
+> - **Default mode (`mode: "mcp-auto"`, recommended)**: Discovers your system Node (`>=20`) and local [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) (`dist/mcp-server.mjs` / `agy-fast-mcp`), then writes a managed `@deepseek-ai/dsh-mcp-client` block into your profile's `cordis.patch.yml` (following the official `dsh-windows-mcp` pattern). After restarting DSH, the official MCP client hosts `mcp__agyfast__*` while `agyfast4dsh` registers zero duplicate tools and supplies matching routing rules + cached workspace snapshots.
+> - **Native Beta mode (`mode: "native"`, also automatic fallback when `agy-fast` is not installed)**: Zero-dependency bundled engine (`dist/index.mjs`) with 5 native tools — requires neither Google Antigravity nor a separate `agy-fast` install. Switching to `native` automatically sets the official MCP block to `disabled: true` to enforce strict mutual exclusion.
+> - **Client Settings UI (`./client`)**: Ships a zero-dependency frontend bundle (`dist/client.mjs`) that registers an **`agyfast4dsh`** section in DSH Settings to inspect active mode / discovered paths and toggle options without hand-editing YAML.
+> - **Zero impact on existing conversations**: Owns no DSH session storage and registers no `registerMessageProjection`. Updating, uninstalling, or switching modes between turns keeps all history intact.
 
 ---
 
 ## Upstream `INK-Q/agy-fast` Design & Reference Impact
 
-Upstream **`agy-fast`** collapses high-frequency code search, multi-language symbol outlines, atomic multi-file edits, and concurrent build/test commands into single local calls, paired with fast workspace snapshots and an `≤8.8 KB` inline cap (with automatic spill-to-disk for large outputs).
+Upstream [**`INK-Q/agy-fast`**](https://github.com/INK-Q/agy-fast) (MIT) collapses high-frequency code search, multi-language symbol outlines, atomic multi-file edits, and concurrent build/test commands into single local calls, paired with workspace snapshots and an `≤8.8 KB` inline cap (with automatic spill-to-disk).
 
 Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigravity** (quoted from the [upstream README](https://github.com/INK-Q/agy-fast#readme) — **Antigravity reference benchmarks, not DSH measurements**):
 
@@ -44,25 +40,23 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
 | :---: | :---: | :---: | :---: |
 | **-33.7%**<br><sub>`≥150k` long ctx `-38.2%` · subagents `-58.8%`</sub> | **-31.5%**<br><sub>`≥150k` long ctx `-36.5%` · subagents `-54.0%`</sub> | **-39.7%**<br><sub>uncached input `-53.7%`</sub> | **0**<br><sub>`≤8.8 KB` hard cap · zero client patches</sub> |
 
-> `agyfast4dsh` reuses this core engine inside DSH without an MCP stdio subprocess layer.
-
 ---
 
 ## Highlights
 
-- **Zero MCP overhead**: Registers 5 native tools directly via `ctx.tools.register`, defaulting `cwd` to `exec.agent.session.header.cwd` with accurate `isConcurrencySafe` flags.
-- **Zero runtime dependencies**: Single bundled ESM artifact (`dist/index.mjs`); no native build scripts (`ERR_PNPM_IGNORED_BUILDS`-free).
-- **No Antigravity dependency**: Spill cache and debug logs live under `$DSH_HOME/cache/agyfast4dsh/`. Works cleanly on hosts without Antigravity or `ripgrep`.
-- **Optional `systemPrompt` integration**: Injects concise routing rules (`agyfast4dsh:routing`) and a **synchronous cached** workspace snapshot (`agyfast4dsh:workspace-snapshot`), refreshing stale entries in the background. Degrades gracefully when `systemPrompt` is absent.
-- **Cross-platform verified**: Tested on Windows (Node `v26.14.0`), Linux Debian Trixie (Node `v20.19.2`), `@deepseek-ai/cordis@4.0.1`, and DeepSeek Harness `0.3.0-rc.2` Desktop/Web.
-- **Structured debug mode**: `debug: true` (or `AGYFAST4DSH_DEBUG=1`) writes redacted JSONL diagnostics to `$DSH_HOME/cache/agyfast4dsh/debug.log` (1 MiB rotation).
+- **Auto-configured official MCP client**: Finds system Node (`>=20`) + local `agy-fast`, configures `toolCallTimeoutMs: 180000`, `AGY_FAST_CACHE_DIR`, and a non-UNC local `cwd` automatically.
+- **Built-in DSH Settings UI**: Zero-dependency `dist/client.mjs` (22.8 KB) reusing host React and `--dsw-alias-*` theme tokens, backed by loopback-checked `/agyfast4dsh/settings`.
+- **Zero runtime dependencies**: Bundled `dist/index.mjs` + `dist/client.mjs` with no native build scripts (`ERR_PNPM_IGNORED_BUILDS`-free).
+- **No `~/.gemini/` writes**: All spills and debug logs live under `$DSH_HOME/cache/agyfast4dsh/`.
+- **Optional `systemPrompt` integration**: Prefix-aware routing rules (`mcp__agyfast__*` or bare names) and a **synchronous cached** workspace snapshot (`agyfast4dsh:workspace-snapshot`).
+- **Deep native host alignment**: Supports `dsh-tools` error throwing (`F1`), dynamic `workingDirectory.ensure` (`F2`, bypassed on explicit absolute `cwd`), and in-flight `exec.signal` cancellation (`F3` + pre-write abort checks in `apply_edits`).
 
 ---
 
 ## Tools
 
-| Tool | Purpose | Key Modes / Options | Concurrency Safe |
-| :--- | :--- | :--- | :--- |
+| Tool | Purpose | Key Modes / Options | Concurrency Safe (Native) |
+| :--- | :--- | :--- | :---: |
 | **`batch_search`** | Run up to 20 read-only queries in parallel | `text`, `regex`, `symbol`, `related`, `glob`, `fuzzy`, `git`, `enclosing`, `outputMode`, `sortBy`, `multiline`, `contextLines` | `true` |
 | **`quick_outline`** | Batch symbol/section outlines or signatures | `mode: "outline"` / `mode: "skeleton"` | `true` |
 | **`read_slices`** | Fetch outlines, symbol bodies, and line ranges together | `outlines`, `symbols` (`path::sym`), `lineRanges`, `slices` | `true` |
@@ -73,7 +67,8 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
 
 ## Configuration & Client UI
 
-> **Client Settings UI (`v0.1.0-beta.2`)**: Ships a zero-dependency `./client` bundle (`dist/client.mjs`) that registers an **`agyfast4dsh`** section in the DeepSeek Harness Settings UI. Inspect the active mode and discovered Node / `agy-fast` paths, toggle `mode` (`mcp-auto` / `mcp` / `native`), `debug`, `injectRules`, `injectSnapshot`, `autoWritePatch`, and `mcpTimeoutMs` directly from Settings (persists to `cordis.patch.yml`; restart DSH to apply). On Windows, avoid passing raw UNC paths (`\\server\share\...`) as `run_checks` `cwd` because `cmd.exe` falls back to `C:\Windows`.
+1. **Client Settings UI**: Open DSH **Settings** → **`agyfast4dsh`** to view active mode and discovered Node / `agy-fast` paths, toggle `mode`, switches, and `mcpTimeoutMs`, and save atomically to `cordis.patch.yml` (restart DSH to apply).
+2. **Manual `cordis.patch.yml`**:
 
 ```yaml
 - insert:
@@ -81,7 +76,7 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
       name: 'agyfast4dsh'
       config:
         enabled: true
-        mode: 'mcp-auto'      # 'mcp-auto' (auto-configure official dsh-mcp-client for local agy-fast, else Native Beta) | 'mcp' | 'native'
+        mode: 'mcp-auto'      # 'mcp-auto' (auto-configure official dsh-mcp-client, else Native Beta) | 'mcp' | 'native'
         autoWritePatch: true  # Auto-manage marked @deepseek-ai/dsh-mcp-client block in profile cordis.patch.yml
         serverPath: ''        # Optional path to upstream agy-fast dist/mcp-server.mjs
         mcpTimeoutMs: 180000  # MCP call timeout (ms)
@@ -94,12 +89,11 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
         debug: false
 ```
 
-## Update, Uninstall & Conversation Safety
+## Known Boundaries & Safety
 
-- **Zero impact on existing conversations**: `agyfast4dsh` registers runtime tools and `systemPrompt` sections only — it never owns or mutates DSH session logs and does not call `ctx.sessions.registerMessageProjection()`.
-- **Safe updates & uninstalls**: Updating, uninstalling, or switching between `mode: "auto"`, `"mcp"`, and `"native"` between turns leaves prior conversation history completely intact. If a model later references a removed tool name, DSH returns a standard `unknown tool` error without crashing.
-- **Decoupled from context compressors**: Independent from outbound context layers such as `billion-context`; uninstalling or switching `agyfast4dsh` never requires resetting or restarting them.
-- **Scope & boundaries**: Runs against local Node `fs`/`child_process` (not remote `exec.host` / sandboxed `ctx.fs`). Now supports `dsh-tools` error throwing (`F1`), dynamic `workingDirectory.ensure` (`F2`), in-flight `exec.signal` cancellation (`F3`), and zero-dep MCP Bridge mode (`src/mcp-bridge.ts`). See [Roadmap & TODO](./ROADMAP_AND_TODO.md) for remaining A/B benchmarks and listing steps.
+- **Local trusted workspaces only**: Both modes access local Node `fs`/`child_process` directly (not DSH managed `ctx.fs` sandboxes or remote `exec.host`).
+- **Windows UNC `cwd` caveat**: Passing raw UNC paths (`\\server\share\...`) as `run_checks` `cwd` causes `cmd.exe` to fall back to `C:\Windows`; use mapped drive letters or local drive paths on Windows.
+- **Independent from context compressors**: Updating, uninstalling, or switching `agyfast4dsh` modes never requires resetting or restarting `billion-context`.
 
 ## Development
 
@@ -107,6 +101,7 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
 npm install
 npm run typecheck
 npm test
+npm run sync:target -- --target /path/to/agyfast4dsh
 ```
 
 ## License
