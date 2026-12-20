@@ -475,7 +475,7 @@ export async function runChecks(
         return { spec, result, passed: false, cancelledByFailFast: true };
       }
       const passed = !result.error && !result.timedOut && result.exitCode === 0;
-      if (!passed && abortController && !abortController.signal.aborted) {
+      if (failFast && !passed && abortController && !abortController.signal.aborted) {
         abortController.abort();
       }
       return { spec, result, passed };

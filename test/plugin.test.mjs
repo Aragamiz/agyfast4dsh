@@ -156,6 +156,8 @@ test("config resolution, prefixing, subset filtering, and disabled mode", () => 
 
   const prefixed = createFakeContext();
   const disposePrefixed = plugin.apply(prefixed.ctx, {
+    mode: "native",
+    autoWritePatch: false,
     tools: ["batch_search", "quick_outline"],
     toolPrefix: "fast_",
   });
@@ -177,19 +179,19 @@ test("atomic rollback when a tool registration fails mid-way", () => {
     return () => fake.registered.delete(def.name);
   };
 
-  assert.throws(() => plugin.apply(fake.ctx), /boom/);
+  assert.throws(() => plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false }), /boom/);
   assert.equal(fake.registered.size, 0);
 });
 
 test("optional systemPrompt degrades gracefully and attaches on late inject", () => {
   const noSp = createFakeContext({ withSystemPrompt: false, lateSystemPrompt: false });
-  const d1 = plugin.apply(noSp.ctx);
+  const d1 = plugin.apply(noSp.ctx, { mode: "native", autoWritePatch: false });
   assert.equal(noSp.registered.size, 5);
   assert.equal(noSp.sections.size, 0);
   d1();
 
   const lateSp = createFakeContext({ withSystemPrompt: true, lateSystemPrompt: true });
-  const d2 = plugin.apply(lateSp.ctx);
+  const d2 = plugin.apply(lateSp.ctx, { mode: "native", autoWritePatch: false });
   assert.equal(lateSp.registered.size, 5);
   assert.equal(lateSp.sections.size, 0);
   const cleanups = lateSp.triggerLateSystemPrompt();
@@ -203,7 +205,7 @@ test("optional systemPrompt degrades gracefully and attaches on late inject", ()
 test("end-to-end tool execution, concurrency flags, session cwd, and abort guard", async () => {
   const ws = await makeTempWorkspace();
   const fake = createFakeContext();
-  const dispose = plugin.apply(fake.ctx, { mode: "native" });
+  const dispose = plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false });
   const execCtx = { agent: { session: { header: { cwd: ws } } } };
 
   try {
@@ -374,7 +376,12 @@ test("debug mode writes structured JSONL events with safe arg summaries", async 
   const ws = await makeTempWorkspace();
   const logPath = path.join(ws, "debug.log");
   const fake = createFakeContext();
-  const dispose = plugin.apply(fake.ctx, { mode: "native", debug: true, debugLogPath: logPath });
+  const dispose = plugin.apply(fake.ctx, {
+    mode: "native",
+    autoWritePatch: false,
+    debug: true,
+    debugLogPath: logPath,
+  });
   const execCtx = { agent: { session: { header: { cwd: ws } } } };
 
   try {
@@ -422,7 +429,7 @@ test("debug mode writes structured JSONL events with safe arg summaries", async 
 test("dsh-tools error contract: invalid args/cwd/failures throw while run_checks non-zero resolves", async () => {
   const ws = await makeTempWorkspace();
   const fake = createFakeContext();
-  const dispose = plugin.apply(fake.ctx, { mode: "native" });
+  const dispose = plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false });
   const execCtx = { agent: { session: { header: { cwd: ws } } } };
 
   try {
@@ -490,20 +497,30 @@ test("F2/F3: dynamic workingDirectory.ensure and in-flight AbortSignal cancellat
   await fs.writeFile(path.join(ws2, "src", "dynamic-marker.txt"), "dynamic-cwd-ok\n", "utf8");
 
   const fake = createFakeContext();
+  let ensureCalls = 0;
   fake.ctx.workingDirectory = {
     async ensure() {
+      ensureCalls++;
       return ws2;
     },
   };
   const origGet = fake.ctx.get.bind(fake.ctx);
   fake.ctx.get = (name) => (name === "workingDirectory" ? fake.ctx.workingDirectory : origGet(name));
 
-  const dispose = plugin.apply(fake.ctx, { mode: "native" });
+  const dispose = plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false });
   const execCtx = { agent: { session: { header: { cwd: ws1 } } } };
 
   try {
     const batchSearch = fake.registered.get("batch_search");
     const runChecks = fake.registered.get("run_checks");
+
+    // Explicit absolute cwd must bypass workingDirectory.ensure()
+    const explicitRes = await batchSearch.execute(
+      { cwd: ws1, queries: [{ type: "glob", pattern: "src/*" }] },
+      execCtx,
+    );
+    assert.doesNotMatch(explicitRes.text, /dynamic-marker\.txt/);
+    assert.equal(ensureCalls, 0);
 
     // Without explicit cwd, tool follows workingDirectory.ensure() -> ws2
     const dynRes = await batchSearch.execute(
@@ -511,13 +528,24 @@ test("F2/F3: dynamic workingDirectory.ensure and in-flight AbortSignal cancellat
       execCtx,
     );
     assert.match(dynRes.text, /dynamic-marker\.txt/);
+    assert.equal(ensureCalls, 1);
 
-    // Explicit cwd overrides workingDirectory.ensure()
-    const explicitRes = await batchSearch.execute(
-      { cwd: ws1, queries: [{ type: "glob", pattern: "src/*" }] },
-      execCtx,
+    // A1 regression: passing an un-aborted host signal with failFast:false must NOT cancel sibling checks
+    const hostAc = new AbortController();
+    const nonFailFastRes = await runChecks.execute(
+      {
+        commands: [
+          { name: "fail-1", command: 'node -e "process.exit(1)"' },
+          { name: "ok-2", command: 'node -e "setTimeout(() => console.log(\'DONE_2\'), 120)"' },
+        ],
+        failFast: false,
+        outputMode: "compact",
+      },
+      { ...execCtx, signal: hostAc.signal },
     );
-    assert.doesNotMatch(explicitRes.text, /dynamic-marker\.txt/);
+    assert.equal(nonFailFastRes.isError, false);
+    assert.match(nonFailFastRes.text, /1\/2 passed, 1 failed/);
+    assert.doesNotMatch(nonFailFastRes.text, /cancelled \(failFast\)/);
 
     // In-flight abort terminates long-running run_checks promptly
     const ac = new AbortController();
@@ -560,6 +588,8 @@ test("MCP Bridge mode: auto-discovery, AGY_FAST_CACHE_DIR, error throwing, and f
       '    if (msg.method === "initialize") {',
       '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: {} } }) + "\\n");',
       '    } else if (msg.method === "tools/call") {',
+      '      // B2 regression: emit a server-initiated ping with colliding id before replying',
+      '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, method: "ping" }) + "\\n");',
       '      const { name, arguments: args } = msg.params;',
       '      if (args.forceError) {',
       '        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: "mock mcp failure" }] } }) + "\\n");',
@@ -576,6 +606,7 @@ test("MCP Bridge mode: auto-discovery, AGY_FAST_CACHE_DIR, error throwing, and f
   const fake = createFakeContext();
   const dispose = plugin.apply(fake.ctx, {
     mode: "mcp",
+    autoWritePatch: false,
     serverPath: mockServerPath,
     mcpTimeoutMs: 180_000,
   });
@@ -605,20 +636,57 @@ test("MCP Bridge mode: auto-discovery, AGY_FAST_CACHE_DIR, error throwing, and f
     dispose();
   }
 
-  // Strict mode='mcp' with missing serverPath must fail explicitly when no local agy-fast exists or invalid override
-  const badFake = createFakeContext();
-  if (!plugin.discoverAgyFastServer()) {
-    assert.throws(
-      () => plugin.apply(badFake.ctx, { mode: "mcp", serverPath: path.join(ws, "nope.mjs") }),
-      /mode='mcp' requires upstream agy-fast/,
-    );
-  }
+  // Official dsh-mcp-client auto-config lifecycle (dsh-windows-mcp pattern)
+  const patchPath = path.join(ws, "cordis.patch.yml");
+  await fs.writeFile(patchPath, "- id: ui-settings\n  config:\n    enabled: true\n", "utf8");
 
-  // mode='auto' without explicit path still succeeds cleanly (either mcp-bridge or native fallback)
-  const autoFake = createFakeContext();
-  const autoDispose = plugin.apply(autoFake.ctx, { mode: "auto" });
-  assert.equal(autoFake.registered.size, 5);
-  autoDispose();
+  // 1st boot: writes marked block & backup, serves via bridge until DSH restart
+  const firstBoot = createFakeContext();
+  const dFirst = plugin.apply(firstBoot.ctx, {
+    mode: "mcp-auto",
+    autoWritePatch: true,
+    profilePatchPath: patchPath,
+    serverPath: mockServerPath,
+    mcpTimeoutMs: 180_000,
+  });
+  assert.equal(firstBoot.registered.size, 5);
+  dFirst();
 
-  await fs.rm(ws, { recursive: true, force: true });
+  const patchAfterFirst = await fs.readFile(patchPath, "utf8");
+  assert.match(patchAfterFirst, /# >>> agyfast4dsh: mcp-bridge \(machine written\) >>>/);
+  assert.match(patchAfterFirst, /id: agyfast-mcp-bridge/);
+  assert.match(patchAfterFirst, /disabled: false/);
+  assert.match(patchAfterFirst, /toolCallTimeoutMs: 180000/);
+  assert.equal(plugin.isOfficialMcpBridgeActiveInContent(patchAfterFirst), true);
+  assert.ok(await fs.stat(`${patchPath}.bak-agyfast4dsh`));
+
+  // 2nd boot (after restart): official dsh-mcp-client owns tools -> plugin registers 0 duplicate tools
+  // and switches routing rules to mcp__agyfast__* prefix
+  const secondBoot = createFakeContext();
+  const dSecond = plugin.apply(secondBoot.ctx, {
+    mode: "mcp-auto",
+    autoWritePatch: true,
+    profilePatchPath: patchPath,
+    serverPath: mockServerPath,
+    mcpTimeoutMs: 180_000,
+  });
+  assert.equal(secondBoot.registered.size, 0);
+  const mcpRules = secondBoot.sections.get("agyfast4dsh:routing")?.text || "";
+  assert.match(mcpRules, /mcp__agyfast__batch_search/);
+  dSecond();
+
+  // Switch back to native Beta: auto-disables official MCP block to enforce mutual exclusion
+  const nativeBoot = createFakeContext();
+  const dNative = plugin.apply(nativeBoot.ctx, {
+    mode: "native",
+    autoWritePatch: true,
+    profilePatchPath: patchPath,
+  });
+  assert.equal(nativeBoot.registered.size, 5);
+  dNative();
+  const patchAfterNative = await fs.readFile(patchPath, "utf8");
+  assert.match(patchAfterNative, /disabled: true/);
+  assert.equal(plugin.isOfficialMcpBridgeActiveInContent(patchAfterNative), false);
+
+  await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });

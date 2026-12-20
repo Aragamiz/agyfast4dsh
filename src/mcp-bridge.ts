@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,8 @@ export interface DiscoveredMcpServer {
   args: string[];
   targetPath: string;
   source: string;
+  nodeMajor?: number;
+  needsElectronRunAsNode?: boolean;
 }
 
 interface PendingRpc {
@@ -52,6 +54,69 @@ function findExecutableOnPath(binName: string): string | undefined {
   return undefined;
 }
 
+function isWindowsBatchScript(filePath: string): boolean {
+  if (process.platform !== "win32") return false;
+  const lower = filePath.toLowerCase();
+  return lower.endsWith(".cmd") || lower.endsWith(".bat");
+}
+
+function probeNodeMajor(nodeBin: string): number | undefined {
+  try {
+    const out = execFileSync(nodeBin, ["-v"], {
+      timeout: 3000,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .toString("utf8")
+      .trim();
+    const match = /^v?(\d+)\./.exec(out);
+    return match ? Number(match[1]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function resolveSystemNodeBinary(): {
+  command: string;
+  major?: number;
+  needsElectronRunAsNode: boolean;
+} {
+  // Prefer a standalone system node >= 20 so Electron hosts (DeepSeek Harness.exe)
+  // never spawn a second GUI app instance when launching mcp-server.mjs.
+  const isElectron = Boolean((process.versions as Record<string, string | undefined>).electron);
+  const candidates: string[] = [];
+  const onPath = findExecutableOnPath("node");
+  if (onPath && !isWindowsBatchScript(onPath)) {
+    candidates.push(onPath);
+  }
+  if (process.platform === "win32") {
+    candidates.push("C:\\Program Files\\nodejs\\node.exe");
+  }
+  if (!isElectron && process.execPath) {
+    candidates.push(process.execPath);
+  }
+
+  for (const cand of candidates) {
+    try {
+      if (!fs.statSync(cand).isFile()) continue;
+      const major = probeNodeMajor(cand);
+      if (major !== undefined && major >= 20) {
+        return { command: cand, major, needsElectronRunAsNode: false };
+      }
+    } catch {
+      // Ignore invalid candidates.
+    }
+  }
+
+  // Fallback to current runtime; if running inside Electron, require ELECTRON_RUN_AS_NODE=1.
+  const currentMajor = Number.parseInt(process.versions.node.split(".")[0] || "0", 10) || undefined;
+  return {
+    command: process.execPath,
+    major: currentMajor,
+    needsElectronRunAsNode: isElectron,
+  };
+}
+
 export function discoverAgyFastServer(
   explicitPath?: string,
 ): DiscoveredMcpServer | undefined {
@@ -80,16 +145,22 @@ export function discoverAgyFastServer(
     );
   }
 
+  let cachedNode: ReturnType<typeof resolveSystemNodeBinary> | undefined;
+  const getNode = () => (cachedNode ??= resolveSystemNodeBinary());
+
   for (const cand of candidates) {
     try {
       const resolved = path.resolve(cand.pathValue);
       if (fs.statSync(resolved).isFile()) {
         if (isScriptFile(resolved)) {
+          const nodeInfo = getNode();
           return {
-            command: process.execPath,
+            command: nodeInfo.command,
             args: [resolved],
             targetPath: resolved,
             source: cand.source,
+            nodeMajor: nodeInfo.major,
+            needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode,
           };
         }
         return {
@@ -106,9 +177,20 @@ export function discoverAgyFastServer(
 
   const onPath = findExecutableOnPath("agy-fast-mcp");
   if (onPath) {
+    if (isScriptFile(onPath)) {
+      const nodeInfo = getNode();
+      return {
+        command: nodeInfo.command,
+        args: [onPath],
+        targetPath: onPath,
+        source: "PATH.agy-fast-mcp",
+        nodeMajor: nodeInfo.major,
+        needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode,
+      };
+    }
     return {
-      command: isScriptFile(onPath) ? process.execPath : onPath,
-      args: isScriptFile(onPath) ? [onPath] : [],
+      command: onPath,
+      args: [],
       targetPath: onPath,
       source: "PATH.agy-fast-mcp",
     };
@@ -177,18 +259,28 @@ export class StdioMcpBridgeClient {
       fs.mkdirSync(cacheDir, { recursive: true });
 
       const spawnCwd = resolveSafeMcpSpawnCwd();
+      const childEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        AGY_FAST_CACHE_DIR: cacheDir,
+      };
+      if (this.server.needsElectronRunAsNode) {
+        childEnv.ELECTRON_RUN_AS_NODE = "1";
+      }
+
       const child = spawn(this.server.command, this.server.args, {
         cwd: spawnCwd,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
-        env: {
-          ...process.env,
-          AGY_FAST_CACHE_DIR: cacheDir,
-        },
+        shell: isWindowsBatchScript(this.server.command),
+        env: childEnv,
       });
 
       this.child = child;
       this.buffer = Buffer.alloc(0);
+
+      child.stdin.on("error", (err) => {
+        this.logger?.log("mcp:stdin-error", { error: err.message });
+      });
 
       child.stdout.on("data", (chunk: Buffer) => {
         this.onStdoutData(chunk);
@@ -287,6 +379,10 @@ export class StdioMcpBridgeClient {
 
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        this.sendNotification("notifications/cancelled", {
+          requestId: id,
+          reason: `Timed out after ${timeoutMs}ms.`,
+        });
         cleanup();
         reject(new Error(`MCP request '${method}' timed out after ${timeoutMs}ms.`));
       }, timeoutMs);
@@ -368,11 +464,35 @@ export class StdioMcpBridgeClient {
     }
   }
 
+  private sendResponse(payload: Record<string, unknown>): void {
+    if (!this.child || this.child.stdin.destroyed) return;
+    this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...payload })}\n`);
+  }
+
   private handleMessageLine(line: string): void {
-    let msg: { id?: unknown; result?: unknown; error?: { message?: string; code?: number } };
+    let msg: {
+      id?: unknown;
+      method?: unknown;
+      result?: unknown;
+      error?: { message?: string; code?: number };
+    };
     try {
       msg = JSON.parse(line);
     } catch {
+      return;
+    }
+    // Server-initiated request or notification: never collide with client pending IDs.
+    if (typeof msg.method === "string") {
+      if (msg.id !== undefined && msg.id !== null) {
+        if (msg.method === "ping") {
+          this.sendResponse({ id: msg.id, result: {} });
+        } else {
+          this.sendResponse({
+            id: msg.id,
+            error: { code: -32601, message: `Method not supported: ${msg.method}` },
+          });
+        }
+      }
       return;
     }
     if (typeof msg.id !== "number") return;

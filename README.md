@@ -24,14 +24,12 @@
 > **Beta 状态与持续演进说明**
 >
 > - 本项目当前处于 **Beta 阶段且仍在持续更新中**：5 个核心工具与工作区快照已在 DSH `0.3.0-rc.x` 真实会话中验证可用，但部分 DSH 宿主契约（如宿主级错误分类传播、动态 `workingDirectory` 跟随、`exec.signal` 运行中透传等）仍在持续对齐完善中。
-> - 后续规划为 **双模式演进路线**（默认通道：零第三方依赖的自动配置 MCP Bridge 接入上游 `agy-fast`；可选 Beta 通道：当前深度原生同进程适配，**两种模式严格互斥，切勿双开**）。详细审查归总与开发计划见 [**演进归总与 TODO（`docs/ROADMAP_AND_TODO.md`）**](./docs/ROADMAP_AND_TODO.md)。
+> - **双模式架构（严格互斥）**：
+>   - **默认模式（`mode: "mcp-auto"`）**：自动探测本机系统 Node（`>=20`）与已安装的 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)（`dist/mcp-server.mjs` / `agy-fast-mcp`），并参照 `dsh-windows-mcp` 官方范式，自动向当前 profile 的 `cordis.patch.yml` 写入带标记块的 `@deepseek-ai/dsh-mcp-client` 配置（重启 DSH 后由官方 MCP 客户端托管 `mcp__agyfast__*`，本插件不再重复注册工具，仅提供路由提示词与同步工作区快照）。
+>   - **Beta 原生模式（`mode: "native"`，亦作为未检测到本机 `agy-fast` 时的平滑回退）**：零运行时依赖内置 5 个原生工具（`dist/index.mjs`），无需安装 Google Antigravity 或独立 `agy-fast` 即可独立运行。切换回 `native` 时会自动将标记块设为 `disabled: true` 保证互斥。
+> - **安全与权限边界**：两种模式均面向**本机可信项目**直接操作本机文件系统与子进程，不经过 DSH `ctx.fs` 沙箱或远程 `exec.host`。
 > - **更新 / 卸载 / 切换模式不影响已有对话**：本插件不拥有 DSH 会话存储，也未注册消息投影（`registerMessageProjection`）；在对话轮次间隙正常更新、卸载或切换模式**不会损坏已有历史记录，也无需重开会话**（详见下方 [更新、卸载与对话安全说明](#更新卸载与对话安全说明)）。
-
-> **致谢与独立运行声明**
->
-> - 本插件基于开源项目 [**`INK-Q/agy-fast`**](https://github.com/INK-Q/agy-fast)（`v0.3.5`，MIT 协议）核心逻辑移植构建，将上游经过实战验证的批处理加速引擎以 **DeepSeek Harness (`dsh`)** 原生 Cordis `ctx.tools.register` 形式接入。
-> - **当前原生 Beta 版无需安装 Google Antigravity，也无需另行安装 `agy-fast` 即可在 DSH 中独立运行**（核心模块已内置打包至 `dist/index.mjs`，零运行时依赖、零 MCP 子进程开销；若你同时使用 Antigravity，请另行为其安装上游原版 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)）。
-> - *注：后续演进的“默认 MCP Bridge 通道”将直接复用用户本机独立安装的 `agy-fast`（`dist/mcp-server.mjs`），以零源码同步负担跟进上游更新。*
+> - 详细审查归总、证据等级与开发计划见 [**演进归总与 TODO（`docs/ROADMAP_AND_TODO.md`）**](./docs/ROADMAP_AND_TODO.md)。
 
 ---
 
@@ -53,7 +51,7 @@
 
 - **零 MCP 子进程开销**：直接通过 Cordis `ctx.tools.register` 注册 5 个原生工具，自动读取 DSH 会话目录（`exec.agent.session.header.cwd`），并准确声明 `isConcurrencySafe`。
 - **零运行时依赖与零构建脚本**：单文件 ESM 产物 `dist/index.mjs`，无需 `node-pty` 等原生编译依赖，不会触发 pnpm 11 的 `ERR_PNPM_IGNORED_BUILDS`。
-- **不依赖 Antigravity**：已移除 `.gemini` 默认路径、MCP 宿主兼容层与 Antigravity 专属提示词；溢出缓存与调试日志统一写入 `$DSH_HOME/cache/agyfast4dsh/`。
+- **不依赖 Antigravity**：`native` 模式完全脱离 Antigravity 运行；`mcp-auto` 模式仅在发现本机上游 `agy-fast` 时做只读路径探测，所有溢出缓存与调试日志统一写入 `$DSH_HOME/cache/agyfast4dsh/`（不会向 `~/.gemini/` 写入任何数据）。
 - **可选 `systemPrompt` 集成**：自动注入精简路由规则（`agyfast4dsh:routing`）与**同步缓存**工作区快照（`agyfast4dsh:workspace-snapshot`，冷扫异步后台刷新，绝不阻塞或触发 `text.indexOf is not a function`）。若宿主缺少 `systemPrompt`，工具仍正常注册运行。
 - **跨平台实测验证**：已在 Windows（Node `v26.14.0`）、Linux Debian Trixie（Node `v20.19.2`）、真实 `@deepseek-ai/cordis@4.0.1` 内核以及 DeepSeek Harness `0.3.0-rc.2` / `0.3.0-rc.4` Desktop/Web 宿主完成端到端实测。
 - **可观测调试模式**：支持 `debug: true` / `AGYFAST4DSH_DEBUG=1` 输出脱敏 JSONL 诊断日志（1 MiB 自动轮转）。
@@ -107,9 +105,10 @@
       name: 'agyfast4dsh'
       config:
         enabled: true
-        mode: 'auto'          # 'auto' (MCP Bridge if agy-fast installed, else Native Beta) | 'mcp' | 'native'
-        serverPath: ''        # Optional path to agy-fast dist/mcp-server.mjs
-        mcpTimeoutMs: 180000  # MCP call timeout (ms)
+        mode: 'mcp-auto'      # 'mcp-auto' (自动配置连接本地 agy-fast；未安装则回退 native) | 'mcp' | 'native'
+        autoWritePatch: true  # 自动向 profile cordis.patch.yml 写入/停用官方 dsh-mcp-client 标记块
+        serverPath: ''        # 可选：显式指定上游 agy-fast dist/mcp-server.mjs 路径
+        mcpTimeoutMs: 180000  # MCP 调用超时（毫秒）
         toolPrefix: ''
         # tools: ['batch_search', 'apply_edits', 'read_slices', 'quick_outline', 'run_checks']
         injectRules: true
@@ -123,9 +122,10 @@
 | 配置键 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `enabled` | `true` | 总开关；为 `false` 时不注册任何工具或提示词 |
-| `mode` | `"auto"` | 运行模式（严格互斥）：`"auto"`（检测到本机 `agy-fast` 时走默认 **MCP Bridge**，否则自动回退至 **Native Beta**）、`"mcp"`（强制 MCP Bridge）、`"native"`（强制内置 Native Beta） |
+| `mode` | `"mcp-auto"` | 运行模式（严格互斥）：`"mcp-auto"`（默认：探测本机系统 Node 与 `agy-fast`，自动配置 DSH 内置 `@deepseek-ai/dsh-mcp-client`，未检测到时平滑回退至 Native Beta）、`"mcp"`（强制桥接本地 `agy-fast`）、`"native"`（强制内置 Native Beta 并自动停用官方 MCP 标记块）；`"auto"` 为 `"mcp-auto"` 兼容别名 |
+| `autoWritePatch` | `true` | 是否自动维护当前 profile `cordis.patch.yml` 中的 `# >>> agyfast4dsh: mcp-bridge >>>` 标记块（首次写入前自动备份 `cordis.patch.yml.bak-agyfast4dsh`） |
 | `serverPath` | `""` | 可选：显式指定上游 `agy-fast` 的 `dist/mcp-server.mjs` 或可执行文件路径 |
-| `mcpTimeoutMs` | `180000` | MCP Bridge 单次调用超时上限（毫秒，范围 `10000–600000`） |
+| `mcpTimeoutMs` | `180000` | MCP 单次调用超时上限（毫秒，范围 `10000–600000`） |
 | `tools` | 全部 5 个 | 按需启用工具子集 |
 | `toolPrefix` | `""` | 可选工具名前缀（如 `"agy_"`），用于规避重名冲突 |
 | `injectRules` | `true` | 是否向 `systemPrompt.section` 注入精简路由规则 |

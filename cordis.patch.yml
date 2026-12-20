@@ -8,7 +8,8 @@
       name: 'agyfast4dsh'
       config:
         enabled: true
-        mode: 'auto'
+        mode: 'mcp-auto'
+        autoWritePatch: true
         serverPath: ''
         mcpTimeoutMs: 180000
         toolPrefix: ''
@@ -18,3 +19,17 @@
         snapshotTtlMs: 30000
         maxOutputBytes: 8800
         debug: false
+
+    - id: agyfast-mcp-bridge
+      name: '@deepseek-ai/dsh-mcp-client'
+      # Boot-safe inert row: enabled automatically by agyfast4dsh via marked block
+      # in the profile's cordis.patch.yml once local agy-fast + Node >= 20 are discovered.
+      disabled: true
+      config:
+        serverName: agyfast
+        transport: stdio
+        command: node
+        args: []
+        toolCallTimeoutMs: 180000
+        startupTimeoutMs: 30000
+        failOnStartupError: false

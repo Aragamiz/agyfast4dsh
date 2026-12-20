@@ -81,9 +81,10 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
       name: 'agyfast4dsh'
       config:
         enabled: true
-        mode: 'auto'          # 'auto' (MCP Bridge if agy-fast found, else Native Beta) | 'mcp' | 'native'
+        mode: 'mcp-auto'      # 'mcp-auto' (auto-configure official dsh-mcp-client for local agy-fast, else Native Beta) | 'mcp' | 'native'
+        autoWritePatch: true  # Auto-manage marked @deepseek-ai/dsh-mcp-client block in profile cordis.patch.yml
         serverPath: ''        # Optional path to upstream agy-fast dist/mcp-server.mjs
-        mcpTimeoutMs: 180000  # MCP Bridge call timeout (ms)
+        mcpTimeoutMs: 180000  # MCP call timeout (ms)
         toolPrefix: ''
         injectRules: true
         injectSnapshot: true

@@ -1,4 +1,9 @@
 import {
+  type AutoMcpPatchResult,
+  OFFICIAL_MCP_TOOL_PREFIX,
+  syncOfficialMcpPatch,
+} from "./auto-mcp-patch.js";
+import {
   type AgyFastDshConfig,
   type RawAgyFastDshConfig,
   resolveConfig,
@@ -68,6 +73,7 @@ function getOptionalService<T>(
 function attachSystemPrompt(
   sp: SystemPromptServiceLike,
   config: AgyFastDshConfig,
+  routingPrefix: string,
   snapshotProvider: WorkspaceSnapshotProvider,
   logger: DebugLogger,
   mode: "immediate" | "late-inject",
@@ -78,7 +84,7 @@ function attachSystemPrompt(
     const d = sp.section({
       name: "agyfast4dsh:routing",
       order: 112,
-      text: buildRoutingRules(config.tools, config.toolPrefix),
+      text: buildRoutingRules(config.tools, routingPrefix),
       interpolate: false,
     });
     if (typeof d === "function") disposers.push(d);
@@ -133,53 +139,91 @@ export function apply(
     },
   };
 
-  let activeMode: "mcp-bridge" | "native" = "native";
+  let activeMode: "official-mcp-client" | "mcp-bridge" | "native" = "native";
+  let routingPrefix = config.toolPrefix;
   let mcpBridge: StdioMcpBridgeClient | undefined;
   let mcpServerPath: string | undefined;
   let mcpServerSource: string | undefined;
+  let mcpCommand: string | undefined;
+  let patchSync: AutoMcpPatchResult | undefined;
 
-  if (config.mode !== "native") {
+  if (config.mode === "native") {
+    if (config.autoWritePatch) {
+      patchSync = syncOfficialMcpPatch({
+        enabled: false,
+        toolCallTimeoutMs: config.mcpTimeoutMs,
+        profilePatchPath: config.profilePatchPath || undefined,
+      });
+    }
+  } else {
     const discovered = discoverAgyFastServer(config.serverPath);
     if (discovered) {
-      activeMode = "mcp-bridge";
       mcpServerPath = discovered.targetPath;
       mcpServerSource = discovered.source;
-      mcpBridge = new StdioMcpBridgeClient({
-        server: discovered,
-        callTimeoutMs: config.mcpTimeoutMs,
-        logger,
-      });
-      disposers.push(() => mcpBridge?.dispose());
+      mcpCommand = discovered.command;
+
+      if (config.autoWritePatch && (config.mode === "mcp-auto" || config.mode === "auto")) {
+        patchSync = syncOfficialMcpPatch({
+          enabled: true,
+          server: discovered,
+          toolCallTimeoutMs: config.mcpTimeoutMs,
+          profilePatchPath: config.profilePatchPath || undefined,
+        });
+      }
+
+      if (patchSync?.action === "unchanged" && patchSync.activeInPatch) {
+        // DSH built-in @deepseek-ai/dsh-mcp-client already loaded mcp__agyfast__* on boot.
+        // Do not register duplicate tools; only supply matching routing rules & snapshot.
+        activeMode = "official-mcp-client";
+        routingPrefix = OFFICIAL_MCP_TOOL_PREFIX;
+      } else {
+        // Either first-time auto-patch (takes effect after next DSH restart),
+        // non-profile test environment, or explicit mode='mcp': serve seamlessly via bridge.
+        activeMode = "mcp-bridge";
+        mcpBridge = new StdioMcpBridgeClient({
+          server: discovered,
+          callTimeoutMs: config.mcpTimeoutMs,
+          logger,
+        });
+        disposers.push(() => mcpBridge?.dispose());
+      }
     } else if (config.mode === "mcp") {
       throw new Error(
-        "[agyfast4dsh] mode='mcp' requires upstream agy-fast (dist/mcp-server.mjs or agy-fast-mcp), but none was found. Set config.serverPath or switch mode to 'auto' / 'native'.",
+        "[agyfast4dsh] mode='mcp' requires upstream agy-fast (dist/mcp-server.mjs or agy-fast-mcp), but none was found. Set config.serverPath or switch mode to 'mcp-auto' / 'native'.",
       );
     }
   }
 
   const tools = getOptionalService<DshToolsServiceLike>(ctx, "tools");
   const registeredToolNames: string[] = [];
-  if (tools && typeof tools.register === "function") {
-    const definitions =
-      activeMode === "mcp-bridge" && mcpBridge
-        ? buildMcpBridgeToolDefinitions(config, mcpBridge, logger, workingDirectory)
-        : buildToolDefinitions(config, logger, workingDirectory);
-    disposers.push(registerToolsAtomically(tools, definitions));
-    for (const def of definitions) registeredToolNames.push(def.name);
-  } else {
-    console.warn("[agyfast4dsh] ctx.tools is unavailable; tools were not registered.");
+  if (activeMode !== "official-mcp-client") {
+    if (tools && typeof tools.register === "function") {
+      const definitions =
+        activeMode === "mcp-bridge" && mcpBridge
+          ? buildMcpBridgeToolDefinitions(config, mcpBridge, logger, workingDirectory)
+          : buildToolDefinitions(config, logger, workingDirectory);
+      disposers.push(registerToolsAtomically(tools, definitions));
+      for (const def of definitions) registeredToolNames.push(def.name);
+    } else {
+      console.warn("[agyfast4dsh] ctx.tools is unavailable; tools were not registered.");
+    }
   }
 
   logger.log("plugin:apply", {
     node: process.version,
+    execPath: process.execPath,
+    electron: (process.versions as Record<string, string | undefined>).electron || null,
     platform: process.platform,
     arch: process.arch,
     processCwd: process.cwd(),
     configuredMode: config.mode,
     activeMode,
+    routingPrefix,
+    mcpCommand,
     mcpServerPath,
     mcpServerSource,
     mcpTimeoutMs: config.mcpTimeoutMs,
+    patchSync,
     tools: registeredToolNames,
     toolPrefix: config.toolPrefix,
     injectRules: config.injectRules,
@@ -193,13 +237,22 @@ export function apply(
   if (config.injectRules || config.injectSnapshot) {
     const sp = getOptionalService<SystemPromptServiceLike>(ctx, "systemPrompt");
     if (sp) {
-      disposers.push(...attachSystemPrompt(sp, config, snapshotProvider, logger, "immediate"));
+      disposers.push(
+        ...attachSystemPrompt(sp, config, routingPrefix, snapshotProvider, logger, "immediate"),
+      );
     } else if (typeof ctx.inject === "function") {
       // Optional injection: never block tool registration if systemPrompt is absent.
       const maybeDispose = ctx.inject(["systemPrompt"], (spCtx) => {
         const lateSp = getOptionalService<SystemPromptServiceLike>(spCtx, "systemPrompt");
         if (!lateSp) return;
-        const inner = attachSystemPrompt(lateSp, config, snapshotProvider, logger, "late-inject");
+        const inner = attachSystemPrompt(
+          lateSp,
+          config,
+          routingPrefix,
+          snapshotProvider,
+          logger,
+          "late-inject",
+        );
         return () => {
           for (const d of inner.splice(0).reverse()) {
             try {
@@ -238,6 +291,17 @@ export function apply(
 }
 
 export {
+  isOfficialMcpBridgeActiveInContent,
+  MCP_PATCH_MARKER_END,
+  MCP_PATCH_MARKER_START,
+  OFFICIAL_MCP_SERVER_NAME,
+  OFFICIAL_MCP_TOOL_PREFIX,
+  renderOfficialMcpPatchBlock,
+  resolveProfilePatchPath,
+  syncOfficialMcpPatch,
+  type AutoMcpPatchResult,
+} from "./auto-mcp-patch.js";
+export {
   resolveConfig,
   ALL_TOOLS,
   type AgyFastMode,
@@ -249,6 +313,7 @@ export {
   discoverAgyFastServer,
   resolveDshPluginCacheDir,
   resolveSafeMcpSpawnCwd,
+  resolveSystemNodeBinary,
   StdioMcpBridgeClient,
   buildMcpBridgeToolDefinitions,
 } from "./mcp-bridge.js";

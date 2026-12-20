@@ -72,15 +72,15 @@
 - [ ] 同步运行副本与开发仓库最新构建，并在非排查期关闭测试 profile 中的 `debug: true`，避免 `debug.log` 持续写入。
 
 ### P1 — Beta 最小修补 & 打包规范化
-- [x] **修复 F1（宿主错误吞并）**：改造 `src/tools.ts` 的 `wrapExecution`，对非法 `cwd`、预中止 `exec.signal.aborted`、未捕获异常及工具基础设施错误改为 `throw` 交给 DSH 管线；仅将“检查命令退出码非零但完整输出报告”保留为正常业务文本返回。
-- [x] **补齐 F4 真实契约测试**：增加针对 DSH `dsh-tools` 输出与异常归一化管线的契约测试，替代纯 fake context 桩测试。
-- [x] **修复 F5 打包与发布缺口**：将 `docs/` 加入 `package.json#files`；提供一键构建并同步本地测试目录的脚本（`scripts/sync-target.mjs`）；保持 `README.md` 与 `docs/README.en.md` 版本号与验证环境同步。
-- [x] **选定并落地默认 MCP Bridge 路线**：已实现零第三方依赖的 stdio MCP Bridge（`src/mcp-bridge.ts`）与 `mode: "auto" | "mcp" | "native"` 互斥调度：`auto` 模式优先自动发现本机 `agy-fast`（`dist/mcp-server.mjs` / `agy-fast-mcp`）走 MCP Bridge，未检测到时平滑回退到内置 Native Beta 模式；自动注入 `AGY_FAST_CACHE_DIR`、合法非 UNC 静态 `cwd` 与 `mcpTimeoutMs: 180000`。
+- [x] **修复 F1（宿主错误吞并）** *(代码与单测完成，待真机 DSH 宿主重启复验)*：改造 `src/tools.ts` 的 `wrapExecution`，对非法 `cwd`、预中止 `exec.signal.aborted`、未捕获异常及工具基础设施错误改为 `throw` 交给 DSH 管线；仅将“检查命令退出码非零但完整输出报告”保留为正常业务文本返回。
+- [ ] **补齐 F4 真实契约测试**：已补充 fake context 错误/并发/自动配置测试（10/10 PASS），仍待在真机接入 DSH 安装包真实 `dsh-tools` 管线做集成契约测试。
+- [x] **修复 F5 打包与发布缺口**：将 `docs/` 加入 `package.json#files`；提供一键构建并同步本地测试目录的脚本（`scripts/sync-target.mjs`）；新增 `.gitattributes` 统一换行符；保持 `README.md` 与 `docs/README.en.md` 同步。
+- [x] **落地默认自动配置连接本地 `agy-fast`（官方 `dsh-mcp-client` 范式）** *(代码与单测完成，待 103 真机重启验收)*：参照 `dsh-windows-mcp` 在 `cordis.patch.yml` 声明双行（默认休眠的 `@deepseek-ai/dsh-mcp-client` 行 + 宿主插件）；`src/auto-mcp-patch.ts` 自动探测系统 Node（`>=20`）与本地 `agy-fast` 并幂等写入带标记的配置块，重启后由官方 `dsh-mcp-client` 托管工具并自动互斥停用原生注册；同时修复了 `src/mcp-bridge.ts` 的系统 Node 优先 / `ELECTRON_RUN_AS_NODE=1`、`stdin` 错误监听、服务端请求区分与超时取消。
 
 ### P2 — Beta 差异化深化（或按需冻结）
-- [x] **打通 F3 取消透传**：将 `exec.signal` 透传至 `runChecks`、`apply_edits(verify)`、`batch_search`（`rg` / `git`）及 MCP Bridge `notifications/cancelled`，实现宿主级即时取消。
-- [x] **接入 F2 动态工作目录**：通过可选 `ctx.workingDirectory.ensure(exec.agent, exec.signal)` 在未显式传 `cwd` 时自动跟随目录切换，并保留 `session.header.cwd` 回退。
-- [ ] **DSH 侧 A/B 基准评估**：在真实 DSH 会话中对比默认 MCP 与原生 Beta 的延迟、提示词体积与吞吐，再决定继续打磨原生 Beta 还是将其冻结为实验分支。
+- [x] **打通 F3 取消透传（并修复 A1 `failFast` 回归）** *(代码与单测完成，待真机复验)*：将 `exec.signal` 透传至 `runChecks`、`apply_edits(verify)`、`batch_search`（`rg` / `git`），并拆分 `failFast` 与外部取消信号，确保 `failFast: false` 时单条失败不取消其余命令。
+- [x] **接入 F2 动态工作目录** *(代码与单测完成，待真机复验)*：通过可选 `ctx.workingDirectory.ensure(exec.agent, exec.signal)` 在未显式传绝对 `cwd` 时自动跟随目录切换（传显式绝对 `cwd` 时直接跳过 `ensure`），并保留 `session.header.cwd` 回退。
+- [ ] **DSH 侧 A/B 基准评估**：在真实 DSH 会话中对比默认官方 MCP 与原生 Beta 的延迟、提示词体积与吞吐，再决定继续打磨原生 Beta 还是将其冻结为实验分支。
 - [ ] **公开上架 `awesome-dsh-plugin`**：待方案稳定、仓库满足公开且创建满 1 天后，添加 `dsh-plugin` topic 并提交 `data/plugins/Aragamiz__agyfast4dsh.yml`（分类 `tools`）。
 
 ### 明确暂不做（反范围膨胀红线）

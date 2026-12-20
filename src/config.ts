@@ -10,11 +10,13 @@ export type AgyFastToolName = (typeof ALL_TOOLS)[number];
 
 const ALL_TOOL_SET = new Set<string>(ALL_TOOLS);
 
-export type AgyFastMode = "auto" | "mcp" | "native";
+export type AgyFastMode = "mcp-auto" | "auto" | "mcp" | "native";
 
 export interface AgyFastDshConfig {
   enabled: boolean;
   mode: AgyFastMode;
+  autoWritePatch: boolean;
+  profilePatchPath: string;
   serverPath: string;
   mcpTimeoutMs: number;
   tools: AgyFastToolName[];
@@ -31,6 +33,8 @@ export interface AgyFastDshConfig {
 export interface RawAgyFastDshConfig {
   enabled?: unknown;
   mode?: unknown;
+  autoWritePatch?: unknown;
+  profilePatchPath?: unknown;
   serverPath?: unknown;
   mcpTimeoutMs?: unknown;
   tools?: unknown;
@@ -46,7 +50,9 @@ export interface RawAgyFastDshConfig {
 
 export const DEFAULT_CONFIG: Readonly<AgyFastDshConfig> = Object.freeze({
   enabled: true,
-  mode: "auto",
+  mode: "mcp-auto",
+  autoWritePatch: true,
+  profilePatchPath: "",
   serverPath: "",
   mcpTimeoutMs: 180_000,
   tools: [...ALL_TOOLS],
@@ -92,7 +98,7 @@ function normalizePrefix(raw: unknown): string {
 function normalizeMode(raw: unknown): AgyFastMode {
   if (typeof raw !== "string") return DEFAULT_CONFIG.mode;
   const trimmed = raw.trim().toLowerCase();
-  if (trimmed === "auto" || trimmed === "mcp" || trimmed === "native") {
+  if (trimmed === "mcp-auto" || trimmed === "auto" || trimmed === "mcp" || trimmed === "native") {
     return trimmed;
   }
   return DEFAULT_CONFIG.mode;
@@ -105,6 +111,12 @@ export function resolveConfig(raw?: RawAgyFastDshConfig | null): AgyFastDshConfi
   return {
     enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_CONFIG.enabled,
     mode: normalizeMode(raw.mode),
+    autoWritePatch:
+      typeof raw.autoWritePatch === "boolean"
+        ? raw.autoWritePatch
+        : DEFAULT_CONFIG.autoWritePatch,
+    profilePatchPath:
+      typeof raw.profilePatchPath === "string" ? raw.profilePatchPath.trim() : "",
     serverPath: typeof raw.serverPath === "string" ? raw.serverPath.trim() : "",
     mcpTimeoutMs: clampInt(
       raw.mcpTimeoutMs,

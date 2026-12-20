@@ -4,6 +4,17 @@
 // Licensed under the MIT License (see LICENSE).
 
 
+// src/auto-mcp-patch.ts
+import fs11 from "node:fs";
+import os6 from "node:os";
+import path14 from "node:path";
+
+// src/mcp-bridge.ts
+import { execFileSync, spawn as spawn2 } from "node:child_process";
+import fs10 from "node:fs";
+import os5 from "node:os";
+import path13 from "node:path";
+
 // src/config.ts
 var ALL_TOOLS = [
   "batch_search",
@@ -15,7 +26,9 @@ var ALL_TOOLS = [
 var ALL_TOOL_SET = new Set(ALL_TOOLS);
 var DEFAULT_CONFIG = Object.freeze({
   enabled: true,
-  mode: "auto",
+  mode: "mcp-auto",
+  autoWritePatch: true,
+  profilePatchPath: "",
   serverPath: "",
   mcpTimeoutMs: 18e4,
   tools: [...ALL_TOOLS],
@@ -56,7 +69,7 @@ function normalizePrefix(raw) {
 function normalizeMode(raw) {
   if (typeof raw !== "string") return DEFAULT_CONFIG.mode;
   const trimmed = raw.trim().toLowerCase();
-  if (trimmed === "auto" || trimmed === "mcp" || trimmed === "native") {
+  if (trimmed === "mcp-auto" || trimmed === "auto" || trimmed === "mcp" || trimmed === "native") {
     return trimmed;
   }
   return DEFAULT_CONFIG.mode;
@@ -68,6 +81,8 @@ function resolveConfig(raw) {
   return {
     enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_CONFIG.enabled,
     mode: normalizeMode(raw.mode),
+    autoWritePatch: typeof raw.autoWritePatch === "boolean" ? raw.autoWritePatch : DEFAULT_CONFIG.autoWritePatch,
+    profilePatchPath: typeof raw.profilePatchPath === "string" ? raw.profilePatchPath.trim() : "",
     serverPath: typeof raw.serverPath === "string" ? raw.serverPath.trim() : "",
     mcpTimeoutMs: clampInt(
       raw.mcpTimeoutMs,
@@ -104,6 +119,9 @@ function resolveConfig(raw) {
 function toolNameFor(base, prefix) {
   return prefix ? `${prefix}${base}` : base;
 }
+
+// src/tools.ts
+import path12 from "node:path";
 
 // src/debug-logger.ts
 import fs from "node:fs";
@@ -202,15 +220,6 @@ var DebugLogger = class {
     }
   }
 };
-
-// src/mcp-bridge.ts
-import { spawn as spawn2 } from "node:child_process";
-import fs10 from "node:fs";
-import os5 from "node:os";
-import path13 from "node:path";
-
-// src/tools.ts
-import path12 from "node:path";
 
 // src/tools/apply-edits.ts
 import { isUtf8 } from "node:buffer";
@@ -20250,7 +20259,7 @@ async function runChecks(input, budgetMs = MCP_CALL_BUDGET_SEC * 1e3) {
           return { spec, result, passed: false, cancelledByFailFast: true };
         }
         const passed = !result.error && !result.timedOut && result.exitCode === 0;
-        if (!passed && abortController && !abortController.signal.aborted) {
+        if (failFast && !passed && abortController && !abortController.signal.aborted) {
           abortController.abort();
         }
         return { spec, result, passed };
@@ -20990,23 +20999,28 @@ async function resolveDynamicWorkingDirectory(exec, workingDirectory) {
   return extractSessionCwdWithSource(exec);
 }
 async function resolveEffectiveCwd(argCwd, exec, workingDirectory) {
+  if (argCwd !== void 0 && argCwd !== null) {
+    if (typeof argCwd !== "string") {
+      return {
+        ok: false,
+        error: `Error: 'cwd' must be a string path (received ${Array.isArray(argCwd) ? "array" : typeof argCwd}).`
+      };
+    }
+    const trimmed = argCwd.trim();
+    if (trimmed && path12.isAbsolute(trimmed)) {
+      return { ok: true, cwd: trimmed, source: "arg.abs" };
+    }
+    if (trimmed) {
+      const session2 = await resolveDynamicWorkingDirectory(exec, workingDirectory);
+      const baseCwd2 = session2.cwd ?? process.cwd();
+      const baseSource2 = session2.cwd ? session2.source : "process.cwd";
+      return { ok: true, cwd: path12.resolve(baseCwd2, trimmed), source: `arg.rel(${baseSource2})` };
+    }
+  }
   const session = await resolveDynamicWorkingDirectory(exec, workingDirectory);
   const baseCwd = session.cwd ?? process.cwd();
   const baseSource = session.cwd ? session.source : "process.cwd";
-  if (argCwd === void 0 || argCwd === null) {
-    return { ok: true, cwd: baseCwd, source: baseSource };
-  }
-  if (typeof argCwd !== "string") {
-    return {
-      ok: false,
-      error: `Error: 'cwd' must be a string path (received ${Array.isArray(argCwd) ? "array" : typeof argCwd}).`
-    };
-  }
-  const trimmed = argCwd.trim();
-  if (!trimmed) {
-    return { ok: true, cwd: baseCwd, source: baseSource };
-  }
-  return path12.isAbsolute(trimmed) ? { ok: true, cwd: trimmed, source: "arg.abs" } : { ok: true, cwd: path12.resolve(baseCwd, trimmed), source: `arg.rel(${baseSource})` };
+  return { ok: true, cwd: baseCwd, source: baseSource };
 }
 function clampMaxChars(raw, maxOutputBytes) {
   if (raw === void 0 || raw === null) return void 0;
@@ -21428,6 +21442,54 @@ function findExecutableOnPath(binName) {
   }
   return void 0;
 }
+function isWindowsBatchScript(filePath) {
+  if (process.platform !== "win32") return false;
+  const lower = filePath.toLowerCase();
+  return lower.endsWith(".cmd") || lower.endsWith(".bat");
+}
+function probeNodeMajor(nodeBin) {
+  try {
+    const out = execFileSync(nodeBin, ["-v"], {
+      timeout: 3e3,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"]
+    }).toString("utf8").trim();
+    const match = /^v?(\d+)\./.exec(out);
+    return match ? Number(match[1]) : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function resolveSystemNodeBinary() {
+  const isElectron = Boolean(process.versions.electron);
+  const candidates = [];
+  const onPath = findExecutableOnPath("node");
+  if (onPath && !isWindowsBatchScript(onPath)) {
+    candidates.push(onPath);
+  }
+  if (process.platform === "win32") {
+    candidates.push("C:\\Program Files\\nodejs\\node.exe");
+  }
+  if (!isElectron && process.execPath) {
+    candidates.push(process.execPath);
+  }
+  for (const cand of candidates) {
+    try {
+      if (!fs10.statSync(cand).isFile()) continue;
+      const major = probeNodeMajor(cand);
+      if (major !== void 0 && major >= 20) {
+        return { command: cand, major, needsElectronRunAsNode: false };
+      }
+    } catch {
+    }
+  }
+  const currentMajor = Number.parseInt(process.versions.node.split(".")[0] || "0", 10) || void 0;
+  return {
+    command: process.execPath,
+    major: currentMajor,
+    needsElectronRunAsNode: isElectron
+  };
+}
 function discoverAgyFastServer(explicitPath) {
   const candidates = [];
   if (explicitPath && explicitPath.trim()) {
@@ -21452,16 +21514,21 @@ function discoverAgyFastServer(explicitPath) {
       }
     );
   }
+  let cachedNode;
+  const getNode = () => cachedNode ??= resolveSystemNodeBinary();
   for (const cand of candidates) {
     try {
       const resolved = path13.resolve(cand.pathValue);
       if (fs10.statSync(resolved).isFile()) {
         if (isScriptFile(resolved)) {
+          const nodeInfo = getNode();
           return {
-            command: process.execPath,
+            command: nodeInfo.command,
             args: [resolved],
             targetPath: resolved,
-            source: cand.source
+            source: cand.source,
+            nodeMajor: nodeInfo.major,
+            needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode
           };
         }
         return {
@@ -21476,9 +21543,20 @@ function discoverAgyFastServer(explicitPath) {
   }
   const onPath = findExecutableOnPath("agy-fast-mcp");
   if (onPath) {
+    if (isScriptFile(onPath)) {
+      const nodeInfo = getNode();
+      return {
+        command: nodeInfo.command,
+        args: [onPath],
+        targetPath: onPath,
+        source: "PATH.agy-fast-mcp",
+        nodeMajor: nodeInfo.major,
+        needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode
+      };
+    }
     return {
-      command: isScriptFile(onPath) ? process.execPath : onPath,
-      args: isScriptFile(onPath) ? [onPath] : [],
+      command: onPath,
+      args: [],
       targetPath: onPath,
       source: "PATH.agy-fast-mcp"
     };
@@ -21531,17 +21609,25 @@ var StdioMcpBridgeClient = class {
       const cacheDir = resolveDshPluginCacheDir();
       fs10.mkdirSync(cacheDir, { recursive: true });
       const spawnCwd = resolveSafeMcpSpawnCwd();
+      const childEnv = {
+        ...process.env,
+        AGY_FAST_CACHE_DIR: cacheDir
+      };
+      if (this.server.needsElectronRunAsNode) {
+        childEnv.ELECTRON_RUN_AS_NODE = "1";
+      }
       const child = spawn2(this.server.command, this.server.args, {
         cwd: spawnCwd,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
-        env: {
-          ...process.env,
-          AGY_FAST_CACHE_DIR: cacheDir
-        }
+        shell: isWindowsBatchScript(this.server.command),
+        env: childEnv
       });
       this.child = child;
       this.buffer = Buffer.alloc(0);
+      child.stdin.on("error", (err) => {
+        this.logger?.log("mcp:stdin-error", { error: err.message });
+      });
       child.stdout.on("data", (chunk) => {
         this.onStdoutData(chunk);
       });
@@ -21622,6 +21708,10 @@ var StdioMcpBridgeClient = class {
       };
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        this.sendNotification("notifications/cancelled", {
+          requestId: id,
+          reason: `Timed out after ${timeoutMs}ms.`
+        });
         cleanup();
         reject(new Error(`MCP request '${method}' timed out after ${timeoutMs}ms.`));
       }, timeoutMs);
@@ -21696,11 +21786,29 @@ var StdioMcpBridgeClient = class {
       }
     }
   }
+  sendResponse(payload) {
+    if (!this.child || this.child.stdin.destroyed) return;
+    this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...payload })}
+`);
+  }
   handleMessageLine(line) {
     let msg;
     try {
       msg = JSON.parse(line);
     } catch {
+      return;
+    }
+    if (typeof msg.method === "string") {
+      if (msg.id !== void 0 && msg.id !== null) {
+        if (msg.method === "ping") {
+          this.sendResponse({ id: msg.id, result: {} });
+        } else {
+          this.sendResponse({
+            id: msg.id,
+            error: { code: -32601, message: `Method not supported: ${msg.method}` }
+          });
+        }
+      }
       return;
     }
     if (typeof msg.id !== "number") return;
@@ -21761,6 +21869,194 @@ function buildMcpBridgeToolDefinitions(config, bridge, logger, workingDirectory)
   });
 }
 
+// src/auto-mcp-patch.ts
+var MCP_PATCH_MARKER_START = "# >>> agyfast4dsh: mcp-bridge (machine written) >>>";
+var MCP_PATCH_MARKER_END = "# <<< agyfast4dsh: mcp-bridge <<<";
+var OFFICIAL_MCP_SERVER_NAME = "agyfast";
+var OFFICIAL_MCP_TOOL_PREFIX = `mcp__${OFFICIAL_MCP_SERVER_NAME}__`;
+function yamlSingleQuote(value) {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+function resolveProfilePatchPath(explicitPath) {
+  const envOverride = process.env.AGYFAST4DSH_PROFILE_PATCH?.trim();
+  if (explicitPath?.trim()) {
+    return path14.resolve(explicitPath.trim());
+  }
+  if (envOverride) {
+    return path14.resolve(envOverride);
+  }
+  const cwdPatch = path14.join(process.cwd(), "cordis.patch.yml");
+  const cwdCordis = path14.join(process.cwd(), "cordis.yml");
+  if (fs11.existsSync(cwdPatch) && fs11.existsSync(cwdCordis)) {
+    return cwdPatch;
+  }
+  const dshHome = process.env.DSH_HOME?.trim() || path14.join(os6.homedir(), ".dsh");
+  const desktopPatch = path14.join(dshHome, "profiles", "desktop", "cordis.patch.yml");
+  const desktopCordis = path14.join(dshHome, "profiles", "desktop", "cordis.yml");
+  if (fs11.existsSync(desktopPatch) && fs11.existsSync(desktopCordis)) {
+    return desktopPatch;
+  }
+  return void 0;
+}
+function renderOfficialMcpPatchBlock(options) {
+  if (!options.enabled || !options.server) {
+    return [
+      MCP_PATCH_MARKER_START,
+      "# Managed by agyfast4dsh (disabled because native mode is active).",
+      "- id: agyfast-mcp-bridge",
+      "  disabled: true",
+      MCP_PATCH_MARKER_END
+    ].join("\n");
+  }
+  const cacheDir = options.cacheDir || resolveDshPluginCacheDir();
+  const spawnCwd = options.spawnCwd || resolveSafeMcpSpawnCwd();
+  const lines = [
+    MCP_PATCH_MARKER_START,
+    "# Managed by agyfast4dsh: connects DSH built-in @deepseek-ai/dsh-mcp-client to local agy-fast.",
+    "- id: agyfast-mcp-bridge",
+    "  disabled: false",
+    "  config:",
+    `    serverName: ${OFFICIAL_MCP_SERVER_NAME}`,
+    "    transport: stdio",
+    `    command: ${yamlSingleQuote(options.server.command)}`
+  ];
+  if (options.server.args.length > 0) {
+    lines.push("    args:");
+    for (const arg of options.server.args) {
+      lines.push(`      - ${yamlSingleQuote(arg)}`);
+    }
+  } else {
+    lines.push("    args: []");
+  }
+  lines.push(
+    `    cwd: ${yamlSingleQuote(spawnCwd)}`,
+    `    toolCallTimeoutMs: ${options.toolCallTimeoutMs}`,
+    "    startupTimeoutMs: 30000",
+    "    failOnStartupError: false",
+    "    reconnect:",
+    "      enabled: true",
+    "      initialDelayMs: 500",
+    "      maxDelayMs: 30000",
+    "      maxAttempts: 10",
+    "    env:",
+    `      AGY_FAST_CACHE_DIR: ${yamlSingleQuote(cacheDir)}`
+  );
+  if (options.server.needsElectronRunAsNode) {
+    lines.push("      ELECTRON_RUN_AS_NODE: '1'");
+  }
+  lines.push(MCP_PATCH_MARKER_END);
+  return lines.join("\n");
+}
+function extractMarkerRange(content) {
+  const start = content.indexOf(MCP_PATCH_MARKER_START);
+  if (start === -1) return null;
+  const endMarkerIdx = content.indexOf(MCP_PATCH_MARKER_END, start);
+  if (endMarkerIdx === -1) return null;
+  const end = endMarkerIdx + MCP_PATCH_MARKER_END.length;
+  return { start, end, block: content.slice(start, end) };
+}
+function isOfficialMcpBridgeActiveInContent(content) {
+  const range = extractMarkerRange(content);
+  if (!range) return false;
+  return /^\s*disabled:\s*false\b/m.test(range.block);
+}
+function syncOfficialMcpPatch(options) {
+  const patchPath = resolveProfilePatchPath(options.profilePatchPath);
+  if (!patchPath) {
+    return {
+      action: "skipped",
+      activeInPatch: false,
+      restartRequired: false,
+      reason: "no-dsh-profile-patch"
+    };
+  }
+  let existing = "";
+  try {
+    existing = fs11.readFileSync(patchPath, "utf8");
+  } catch (err) {
+    return {
+      patchPath,
+      action: "skipped",
+      activeInPatch: false,
+      restartRequired: false,
+      reason: err instanceof Error ? err.message : String(err)
+    };
+  }
+  const eol = existing.includes("\r\n") ? "\r\n" : "\n";
+  const currentRange = extractMarkerRange(existing);
+  const wasActive = isOfficialMcpBridgeActiveInContent(existing);
+  if (!options.enabled) {
+    if (!currentRange || !wasActive) {
+      return {
+        patchPath,
+        action: "unchanged",
+        activeInPatch: false,
+        restartRequired: false
+      };
+    }
+    const disabledBlock = renderOfficialMcpPatchBlock({
+      enabled: false,
+      toolCallTimeoutMs: options.toolCallTimeoutMs
+    }).replace(/\r?\n/g, eol);
+    const updated2 = existing.slice(0, currentRange.start) + disabledBlock + existing.slice(currentRange.end);
+    writeWithOnceBackup(patchPath, existing, updated2);
+    return {
+      patchPath,
+      action: "disabled",
+      activeInPatch: false,
+      restartRequired: true
+    };
+  }
+  if (!options.server) {
+    return {
+      patchPath,
+      action: "skipped",
+      activeInPatch: wasActive,
+      restartRequired: false,
+      reason: "server-not-found"
+    };
+  }
+  const desiredBlock = renderOfficialMcpPatchBlock({
+    enabled: true,
+    server: options.server,
+    toolCallTimeoutMs: options.toolCallTimeoutMs,
+    cacheDir: options.cacheDir,
+    spawnCwd: options.spawnCwd
+  }).replace(/\r?\n/g, eol);
+  if (currentRange && currentRange.block === desiredBlock) {
+    return {
+      patchPath,
+      action: "unchanged",
+      activeInPatch: true,
+      restartRequired: false
+    };
+  }
+  let updated;
+  if (currentRange) {
+    updated = existing.slice(0, currentRange.start) + desiredBlock + existing.slice(currentRange.end);
+  } else {
+    const trimmedEnd = existing.replace(/[\r\n]+$/, "");
+    updated = `${trimmedEnd}${eol}${eol}${desiredBlock}${eol}`;
+  }
+  writeWithOnceBackup(patchPath, existing, updated);
+  return {
+    patchPath,
+    action: "written",
+    activeInPatch: true,
+    restartRequired: true
+  };
+}
+function writeWithOnceBackup(patchPath, original, updated) {
+  const backupPath = `${patchPath}.bak-agyfast4dsh`;
+  if (!fs11.existsSync(backupPath)) {
+    try {
+      fs11.writeFileSync(backupPath, original, "utf8");
+    } catch {
+    }
+  }
+  fs11.writeFileSync(patchPath, updated, "utf8");
+}
+
 // src/rules.ts
 function buildRoutingRules(tools, prefix) {
   const enabled = new Set(tools);
@@ -21803,13 +22099,13 @@ function buildRoutingRules(tools, prefix) {
 }
 
 // src/snapshot-provider.ts
-import { promises as fs12 } from "node:fs";
-import path15 from "node:path";
+import { promises as fs13 } from "node:fs";
+import path16 from "node:path";
 
 // src/utils/snapshot.ts
-import { promises as fs11 } from "node:fs";
-import os6 from "node:os";
-import path14 from "node:path";
+import { promises as fs12 } from "node:fs";
+import os7 from "node:os";
+import path15 from "node:path";
 import { performance as performance2 } from "node:perf_hooks";
 var DEFAULT_SCAN_TIMEOUT_MS = 250;
 var HARDENED_GIT_BASE_ARGS = [
@@ -21831,15 +22127,15 @@ var HARDENED_GIT_BASE_ARGS = [
   "--no-pager"
 ];
 async function findGitEntry(workspaceDir) {
-  let cur = path14.resolve(workspaceDir);
+  let cur = path15.resolve(workspaceDir);
   while (true) {
-    const candidate = path14.join(cur, ".git");
+    const candidate = path15.join(cur, ".git");
     try {
-      await fs11.lstat(candidate);
+      await fs12.lstat(candidate);
       return candidate;
     } catch {
     }
-    const parent = path14.dirname(cur);
+    const parent = path15.dirname(cur);
     if (parent === cur) return null;
     cur = parent;
   }
@@ -21847,15 +22143,15 @@ async function findGitEntry(workspaceDir) {
 async function readBranchFromGitEntry(gitEntry) {
   if (!gitEntry) return null;
   try {
-    const st = await fs11.stat(gitEntry);
+    const st = await fs12.stat(gitEntry);
     let gitDir = gitEntry;
     if (st.isFile()) {
-      const ptr = await fs11.readFile(gitEntry, "utf8");
+      const ptr = await fs12.readFile(gitEntry, "utf8");
       const m = /^gitdir:\s*(.+)$/im.exec(ptr.trim());
       if (!m?.[1]) return null;
-      gitDir = path14.resolve(path14.dirname(gitEntry), m[1].trim());
+      gitDir = path15.resolve(path15.dirname(gitEntry), m[1].trim());
     }
-    const headRaw = (await fs11.readFile(path14.join(gitDir, "HEAD"), "utf8")).trim();
+    const headRaw = (await fs12.readFile(path15.join(gitDir, "HEAD"), "utf8")).trim();
     const refMatch = /^ref:\s*refs\/heads\/(.+)$/.exec(headRaw);
     return refMatch?.[1]?.trim() || "HEAD";
   } catch {
@@ -21876,20 +22172,20 @@ function parsePorcelainBranchHeader(headerLine) {
   return { branch: branchOnly, isUnborn: false };
 }
 async function resolveNestedRepoInfo(workspaceDir, gitEntry) {
-  if (path14.dirname(gitEntry) === path14.resolve(workspaceDir)) {
+  if (path15.dirname(gitEntry) === path15.resolve(workspaceDir)) {
     return { nestingDepth: 0, effectiveGitEntry: gitEntry };
   }
-  const realWorkspace = await fs11.realpath(workspaceDir).catch(() => path14.resolve(workspaceDir));
+  const realWorkspace = await fs12.realpath(workspaceDir).catch(() => path15.resolve(workspaceDir));
   const realEntry = await findGitEntry(realWorkspace);
   if (!realEntry) {
     return { nestingDepth: 0, effectiveGitEntry: gitEntry };
   }
-  const rel = path14.relative(path14.dirname(realEntry), realWorkspace);
-  if (!rel || rel.startsWith("..") || path14.isAbsolute(rel)) {
+  const rel = path15.relative(path15.dirname(realEntry), realWorkspace);
+  if (!rel || rel.startsWith("..") || path15.isAbsolute(rel)) {
     return { nestingDepth: 0, effectiveGitEntry: realEntry };
   }
   return {
-    nestingDepth: rel.split(path14.sep).filter(Boolean).length,
+    nestingDepth: rel.split(path15.sep).filter(Boolean).length,
     effectiveGitEntry: realEntry
   };
 }
@@ -22195,35 +22491,35 @@ function isSystemUserParentPath(p) {
   return lowerPosix === "/users" || lowerPosix === "/home" || /^[a-z]:\/users$/i.test(lowerPosix) || /^[a-z]:\/documents and settings$/i.test(lowerPosix);
 }
 function normalizePathForCompare(p) {
-  const resolved = path14.resolve(p);
-  const root = path14.parse(resolved).root;
+  const resolved = path15.resolve(p);
+  const root = path15.parse(resolved).root;
   const trimmed = resolved.length > root.length ? resolved.replace(/[\\/]+$/, "") : resolved;
   return process.platform === "win32" || process.platform === "darwin" ? trimmed.toLowerCase() : trimmed;
 }
 async function boundedRealpath(p, deadlineMs) {
   if (deadlineMs === void 0) {
-    return fs11.realpath(p).catch(() => p);
+    return fs12.realpath(p).catch(() => p);
   }
-  const res = await raceWithDeadline(fs11.realpath(p), deadlineMs);
+  const res = await raceWithDeadline(fs12.realpath(p), deadlineMs);
   return res.ok ? res.value : p;
 }
 async function isHomeOrSystemRoot(workspaceDir, deadlineMs, env = process.env) {
-  const resolved = path14.resolve(workspaceDir);
-  if (path14.parse(resolved).root === resolved) return true;
+  const resolved = path15.resolve(workspaceDir);
+  if (path15.parse(resolved).root === resolved) return true;
   if (isSystemUserParentPath(resolved)) return true;
-  const isFullAbsPath = (p) => process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(p) : path14.isAbsolute(p);
+  const isFullAbsPath = (p) => process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(p) : path15.isAbsolute(p);
   const driveHome = process.platform === "win32" && typeof env.HOMEDRIVE === "string" && typeof env.HOMEPATH === "string" && env.HOMEDRIVE.trim() && env.HOMEPATH.trim() ? `${env.HOMEDRIVE.trim()}${env.HOMEPATH.trim()}` : "";
   const homeCandidates = /* @__PURE__ */ new Set();
   for (const cand of [env.HOME, env.USERPROFILE, driveHome]) {
     if (typeof cand === "string" && cand.trim() && isFullAbsPath(cand.trim())) {
-      homeCandidates.add(path14.resolve(cand.trim()));
+      homeCandidates.add(path15.resolve(cand.trim()));
     }
   }
   if (homeCandidates.size === 0 || env === process.env) {
     try {
-      const osHome = os6.homedir();
+      const osHome = os7.homedir();
       if (osHome && isFullAbsPath(osHome)) {
-        homeCandidates.add(path14.resolve(osHome));
+        homeCandidates.add(path15.resolve(osHome));
       }
     } catch {
     }
@@ -22237,7 +22533,7 @@ async function isHomeOrSystemRoot(workspaceDir, deadlineMs, env = process.env) {
     boundedRealpath(resolved, deadlineMs),
     ...candList.map((cand) => boundedRealpath(cand, deadlineMs))
   ]);
-  if (path14.parse(realWorkspace).root === realWorkspace) return true;
+  if (path15.parse(realWorkspace).root === realWorkspace) return true;
   if (isSystemUserParentPath(realWorkspace)) return true;
   const wsKeys = /* @__PURE__ */ new Set([resolvedKey, normalizePathForCompare(realWorkspace)]);
   for (const realCand of realCands) {
@@ -22602,7 +22898,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("package.json")) return;
       try {
-        const raw = await fs11.readFile(path14.join(dirPath, "package.json"), "utf8");
+        const raw = await fs12.readFile(path15.join(dirPath, "package.json"), "utf8");
         const pkg = JSON.parse(raw);
         const pkgName = typeof pkg.name === "string" ? pkg.name.trim() : "";
         const allScriptNames = pkg.scripts && typeof pkg.scripts === "object" && !Array.isArray(pkg.scripts) ? Object.keys(pkg.scripts) : [];
@@ -22625,7 +22921,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
       for (const name2 of ["Makefile", "makefile"]) {
         if (!hasFile(name2)) continue;
         try {
-          const raw = await fs11.readFile(path14.join(dirPath, name2), "utf8");
+          const raw = await fs12.readFile(path15.join(dirPath, name2), "utf8");
           const targets = [];
           for (const line of raw.split(/\r?\n/)) {
             const m = /^([A-Za-z0-9_.-]+)\s*:(?!=)/.exec(line);
@@ -22646,7 +22942,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("pom.xml")) return;
       try {
-        const raw = await fs11.readFile(path14.join(dirPath, "pom.xml"), "utf8");
+        const raw = await fs12.readFile(path15.join(dirPath, "pom.xml"), "utf8");
         const stripped = raw.replace(/<parent>[\s\S]*?<\/parent>/i, "");
         const m = /<artifactId>\s*([^<\s]+)\s*<\/artifactId>/i.exec(stripped);
         hints.push(
@@ -22660,7 +22956,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
       for (const name2 of ["build.gradle.kts", "build.gradle"]) {
         if (!hasFile(name2)) continue;
         try {
-          await fs11.access(path14.join(dirPath, name2));
+          await fs12.access(path15.join(dirPath, name2));
           hints.push(`${prefix}${name2} (gradle)`);
           break;
         } catch {
@@ -22671,7 +22967,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("pyproject.toml")) return;
       try {
-        const raw = await fs11.readFile(path14.join(dirPath, "pyproject.toml"), "utf8");
+        const raw = await fs12.readFile(path15.join(dirPath, "pyproject.toml"), "utf8");
         const tools = ["pytest", "ruff", "mypy", "poetry", "uv"].filter(
           (tool) => new RegExp(`^\\s*\\[{1,2}tool\\.${tool}(?:\\s*\\]|\\.)`, "m").test(raw)
         );
@@ -22688,7 +22984,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("Cargo.toml")) return;
       try {
-        const raw = await fs11.readFile(path14.join(dirPath, "Cargo.toml"), "utf8");
+        const raw = await fs12.readFile(path15.join(dirPath, "Cargo.toml"), "utf8");
         const isWorkspace = /^\s*\[workspace\]/m.test(raw);
         hints.push(
           isWorkspace ? `${prefix}Cargo.toml (workspace)` : `${prefix}Cargo.toml`
@@ -22700,7 +22996,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("go.mod")) return;
       try {
-        const raw = await fs11.readFile(path14.join(dirPath, "go.mod"), "utf8");
+        const raw = await fs12.readFile(path15.join(dirPath, "go.mod"), "utf8");
         const m = /^module\s+(\S+)/m.exec(raw);
         hints.push(m?.[1] ? `${prefix}go.mod (${m[1]})` : `${prefix}go.mod`);
       } catch {
@@ -22734,7 +23030,7 @@ async function getProjectAndEnvSummary(workspaceDir, topRes, rootManifestPromise
             continue;
           }
           if (performance2.now() >= deadlineMs) break;
-          const subDirPath = path14.join(workspaceDir, d.name);
+          const subDirPath = path15.join(workspaceDir, d.name);
           const subKnownFiles = new Set(
             subDirRead.value.filter((e) => !e.isDirectory()).map((e) => e.name)
           );
@@ -22810,11 +23106,11 @@ async function buildWorkspaceSnapshot(workspaceDir, options = {}) {
   const gitTimeoutMs = options.gitTimeoutMs ?? 800;
   const scanTimeoutMs = typeof options.scanTimeoutMs === "number" && Number.isFinite(options.scanTimeoutMs) ? Math.max(1, Math.trunc(options.scanTimeoutMs)) : DEFAULT_SCAN_TIMEOUT_MS;
   const scanDeadline = performance2.now() + scanTimeoutMs;
-  const statRes = await raceWithDeadline(fs11.stat(workspaceDir), scanDeadline);
+  const statRes = await raceWithDeadline(fs12.stat(workspaceDir), scanDeadline);
   if (!statRes.ok || !statRes.value.isDirectory()) return null;
   const gitPromise = getGitSummary(workspaceDir, gitTimeoutMs, options.gitExec);
   const topResPromise = raceWithDeadline(
-    fs11.readdir(workspaceDir, { withFileTypes: true }),
+    fs12.readdir(workspaceDir, { withFileTypes: true }),
     scanDeadline
   );
   const rootManifestPromise = topResPromise.then(
@@ -22856,7 +23152,7 @@ async function buildWorkspaceSnapshot(workspaceDir, options = {}) {
       return timedOut;
     }
     const promise = raceWithDeadline(
-      fs11.readdir(path14.join(workspaceDir, dirName), { withFileTypes: true }),
+      fs12.readdir(path15.join(workspaceDir, dirName), { withFileTypes: true }),
       scanDeadline
     ).then((res) => {
       if (res.ok) return res;
@@ -22974,7 +23270,7 @@ var WorkspaceSnapshotProvider = class {
     if (typeof rawCwd !== "string") return "";
     const trimmed = rawCwd.trim();
     if (!trimmed) return "";
-    const key = path15.resolve(trimmed);
+    const key = path16.resolve(trimmed);
     const nowMs = this.now();
     const cached = this.cache.get(key);
     if (cached) {
@@ -23001,7 +23297,7 @@ var WorkspaceSnapshotProvider = class {
     if (typeof rawCwd !== "string") return "";
     const trimmed = rawCwd.trim();
     if (!trimmed) return "";
-    const key = path15.resolve(trimmed);
+    const key = path16.resolve(trimmed);
     const nowMs = this.now();
     if (this.ttlMs > 0) {
       const cached = this.cache.get(key);
@@ -23033,7 +23329,7 @@ var WorkspaceSnapshotProvider = class {
   }
   async compute(resolvedDir, startMs) {
     try {
-      const stat = await fs12.stat(resolvedDir);
+      const stat = await fs13.stat(resolvedDir);
       if (!stat.isDirectory()) return "";
     } catch {
       this.logger?.log("snapshot:result", {
@@ -23101,14 +23397,14 @@ function getOptionalService(ctx, serviceName) {
     return void 0;
   }
 }
-function attachSystemPrompt(sp, config, snapshotProvider, logger, mode) {
+function attachSystemPrompt(sp, config, routingPrefix, snapshotProvider, logger, mode) {
   const disposers = [];
   const attached = [];
   if (config.injectRules && typeof sp.section === "function") {
     const d = sp.section({
       name: "agyfast4dsh:routing",
       order: 112,
-      text: buildRoutingRules(config.tools, config.toolPrefix),
+      text: buildRoutingRules(config.tools, routingPrefix),
       interpolate: false
     });
     if (typeof d === "function") disposers.push(d);
@@ -23156,46 +23452,78 @@ function apply(ctx, rawConfig) {
     }
   };
   let activeMode = "native";
+  let routingPrefix = config.toolPrefix;
   let mcpBridge;
   let mcpServerPath;
   let mcpServerSource;
-  if (config.mode !== "native") {
+  let mcpCommand;
+  let patchSync;
+  if (config.mode === "native") {
+    if (config.autoWritePatch) {
+      patchSync = syncOfficialMcpPatch({
+        enabled: false,
+        toolCallTimeoutMs: config.mcpTimeoutMs,
+        profilePatchPath: config.profilePatchPath || void 0
+      });
+    }
+  } else {
     const discovered = discoverAgyFastServer(config.serverPath);
     if (discovered) {
-      activeMode = "mcp-bridge";
       mcpServerPath = discovered.targetPath;
       mcpServerSource = discovered.source;
-      mcpBridge = new StdioMcpBridgeClient({
-        server: discovered,
-        callTimeoutMs: config.mcpTimeoutMs,
-        logger
-      });
-      disposers.push(() => mcpBridge?.dispose());
+      mcpCommand = discovered.command;
+      if (config.autoWritePatch && (config.mode === "mcp-auto" || config.mode === "auto")) {
+        patchSync = syncOfficialMcpPatch({
+          enabled: true,
+          server: discovered,
+          toolCallTimeoutMs: config.mcpTimeoutMs,
+          profilePatchPath: config.profilePatchPath || void 0
+        });
+      }
+      if (patchSync?.action === "unchanged" && patchSync.activeInPatch) {
+        activeMode = "official-mcp-client";
+        routingPrefix = OFFICIAL_MCP_TOOL_PREFIX;
+      } else {
+        activeMode = "mcp-bridge";
+        mcpBridge = new StdioMcpBridgeClient({
+          server: discovered,
+          callTimeoutMs: config.mcpTimeoutMs,
+          logger
+        });
+        disposers.push(() => mcpBridge?.dispose());
+      }
     } else if (config.mode === "mcp") {
       throw new Error(
-        "[agyfast4dsh] mode='mcp' requires upstream agy-fast (dist/mcp-server.mjs or agy-fast-mcp), but none was found. Set config.serverPath or switch mode to 'auto' / 'native'."
+        "[agyfast4dsh] mode='mcp' requires upstream agy-fast (dist/mcp-server.mjs or agy-fast-mcp), but none was found. Set config.serverPath or switch mode to 'mcp-auto' / 'native'."
       );
     }
   }
   const tools = getOptionalService(ctx, "tools");
   const registeredToolNames = [];
-  if (tools && typeof tools.register === "function") {
-    const definitions = activeMode === "mcp-bridge" && mcpBridge ? buildMcpBridgeToolDefinitions(config, mcpBridge, logger, workingDirectory) : buildToolDefinitions(config, logger, workingDirectory);
-    disposers.push(registerToolsAtomically(tools, definitions));
-    for (const def of definitions) registeredToolNames.push(def.name);
-  } else {
-    console.warn("[agyfast4dsh] ctx.tools is unavailable; tools were not registered.");
+  if (activeMode !== "official-mcp-client") {
+    if (tools && typeof tools.register === "function") {
+      const definitions = activeMode === "mcp-bridge" && mcpBridge ? buildMcpBridgeToolDefinitions(config, mcpBridge, logger, workingDirectory) : buildToolDefinitions(config, logger, workingDirectory);
+      disposers.push(registerToolsAtomically(tools, definitions));
+      for (const def of definitions) registeredToolNames.push(def.name);
+    } else {
+      console.warn("[agyfast4dsh] ctx.tools is unavailable; tools were not registered.");
+    }
   }
   logger.log("plugin:apply", {
     node: process.version,
+    execPath: process.execPath,
+    electron: process.versions.electron || null,
     platform: process.platform,
     arch: process.arch,
     processCwd: process.cwd(),
     configuredMode: config.mode,
     activeMode,
+    routingPrefix,
+    mcpCommand,
     mcpServerPath,
     mcpServerSource,
     mcpTimeoutMs: config.mcpTimeoutMs,
+    patchSync,
     tools: registeredToolNames,
     toolPrefix: config.toolPrefix,
     injectRules: config.injectRules,
@@ -23208,12 +23536,21 @@ function apply(ctx, rawConfig) {
   if (config.injectRules || config.injectSnapshot) {
     const sp = getOptionalService(ctx, "systemPrompt");
     if (sp) {
-      disposers.push(...attachSystemPrompt(sp, config, snapshotProvider, logger, "immediate"));
+      disposers.push(
+        ...attachSystemPrompt(sp, config, routingPrefix, snapshotProvider, logger, "immediate")
+      );
     } else if (typeof ctx.inject === "function") {
       const maybeDispose = ctx.inject(["systemPrompt"], (spCtx) => {
         const lateSp = getOptionalService(spCtx, "systemPrompt");
         if (!lateSp) return;
-        const inner = attachSystemPrompt(lateSp, config, snapshotProvider, logger, "late-inject");
+        const inner = attachSystemPrompt(
+          lateSp,
+          config,
+          routingPrefix,
+          snapshotProvider,
+          logger,
+          "late-inject"
+        );
         return () => {
           for (const d of inner.splice(0).reverse()) {
             try {
@@ -23249,6 +23586,10 @@ function apply(ctx, rawConfig) {
 export {
   ALL_TOOLS,
   DebugLogger,
+  MCP_PATCH_MARKER_END,
+  MCP_PATCH_MARKER_START,
+  OFFICIAL_MCP_SERVER_NAME,
+  OFFICIAL_MCP_TOOL_PREFIX,
   StdioMcpBridgeClient,
   WorkspaceSnapshotProvider,
   apply,
@@ -23259,10 +23600,15 @@ export {
   extractSessionCwd,
   extractSessionCwdWithSource,
   inject,
+  isOfficialMcpBridgeActiveInContent,
   name,
+  renderOfficialMcpPatchBlock,
   resolveConfig,
   resolveDefaultDebugLogPath,
   resolveDshPluginCacheDir,
+  resolveProfilePatchPath,
   resolveSafeMcpSpawnCwd,
-  summarizeValue
+  resolveSystemNodeBinary,
+  summarizeValue,
+  syncOfficialMcpPatch
 };

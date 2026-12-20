@@ -131,25 +131,28 @@ async function resolveEffectiveCwd(
   exec?: DshToolExecContext,
   workingDirectory?: DshWorkingDirectoryServiceLike,
 ): Promise<{ ok: true; cwd: string; source: string } | { ok: false; error: string }> {
+  if (argCwd !== undefined && argCwd !== null) {
+    if (typeof argCwd !== "string") {
+      return {
+        ok: false,
+        error: `Error: 'cwd' must be a string path (received ${Array.isArray(argCwd) ? "array" : typeof argCwd}).`,
+      };
+    }
+    const trimmed = argCwd.trim();
+    if (trimmed && path.isAbsolute(trimmed)) {
+      return { ok: true, cwd: trimmed, source: "arg.abs" };
+    }
+    if (trimmed) {
+      const session = await resolveDynamicWorkingDirectory(exec, workingDirectory);
+      const baseCwd = session.cwd ?? process.cwd();
+      const baseSource = session.cwd ? session.source : "process.cwd";
+      return { ok: true, cwd: path.resolve(baseCwd, trimmed), source: `arg.rel(${baseSource})` };
+    }
+  }
   const session = await resolveDynamicWorkingDirectory(exec, workingDirectory);
   const baseCwd = session.cwd ?? process.cwd();
   const baseSource = session.cwd ? session.source : "process.cwd";
-  if (argCwd === undefined || argCwd === null) {
-    return { ok: true, cwd: baseCwd, source: baseSource };
-  }
-  if (typeof argCwd !== "string") {
-    return {
-      ok: false,
-      error: `Error: 'cwd' must be a string path (received ${Array.isArray(argCwd) ? "array" : typeof argCwd}).`,
-    };
-  }
-  const trimmed = argCwd.trim();
-  if (!trimmed) {
-    return { ok: true, cwd: baseCwd, source: baseSource };
-  }
-  return path.isAbsolute(trimmed)
-    ? { ok: true, cwd: trimmed, source: "arg.abs" }
-    : { ok: true, cwd: path.resolve(baseCwd, trimmed), source: `arg.rel(${baseSource})` };
+  return { ok: true, cwd: baseCwd, source: baseSource };
 }
 
 function clampMaxChars(raw: unknown, maxOutputBytes: number): number | undefined {
