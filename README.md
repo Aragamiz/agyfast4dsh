@@ -23,9 +23,11 @@
 > [!NOTE]
 > **当前版本（`v0.1.0-beta.2`）核心架构与安全边界**
 >
-> - **默认模式（`mode: "mcp-auto"`，推荐）**：自动探测本机系统 Node（`>=20`）与已安装的 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)（`dist/mcp-server.mjs` / `agy-fast-mcp`），并参照 `dsh-windows-mcp` 官方范式，自动向当前 profile 的 `cordis.patch.yml` 写入带标记块的 `@deepseek-ai/dsh-mcp-client` 配置。重启 DSH 后由官方 MCP 客户端托管 `mcp__agyfast__*`，本插件不再重复注册工具，仅注入匹配前缀的路由提示词与同步缓存工作区快照。
-> - **Beta 原生模式（`mode: "native"`，亦作为未安装本机 `agy-fast` 时的平滑回退）**：零运行时依赖内置 5 个原生工具（`dist/index.mjs`），无需安装 Google Antigravity 或独立 `agy-fast` 即可开箱即用；切回 `native` 时会自动将官方 MCP 标记块置为 `disabled: true`，**两种模式严格互斥，绝不双开**。
-> - **DSH 客户端设置面板（`./client`）**：已内置零依赖前端模块（`dist/client.mjs`），在 DSH 客户端「设置」侧栏提供独立的 **`agyfast4dsh`** 设置页，可直接查看生效模式与探测到的 Node / `agy-fast` 路径，并可视化切换运行模式、开关与超时。
+> - **默认模式（`mode: "mcp-auto"`，推荐）**：每次启动自动检查本机系统 Node（`>=20`）与已安装的 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)（`dist/mcp-server.mjs` / `agy-fast-mcp`）是否完整可用。
+>   - **已安装且正常**：自动向当前 profile 的 `cordis.patch.yml` 写入带标记块的 `@deepseek-ai/dsh-mcp-client` 配置（重启 DSH 后由官方 MCP 客户端托管 `mcp__agyfast__*`，本插件仅提供路由提示词与同步快照）；若此前处于 `native` 模式且开启了 `autoSwitchToAutoOnDetect`（默认开），也会在启动时自动切回 `mcp-auto`。
+>   - **未安装或异常**：默认保持 **停用（`off`）** 并在控制台与 DSH 设置面板醒目提示安装/修复 `agy-fast`；此时可随时在设置页**手动一键切换为 Beta 原生模式（`mode: "native"`）**，或开启 **`fallbackToNativeWhenMissing: true`** 让无 `agy-fast` 时自动启用 Beta 模式。
+> - **Beta 原生模式（`mode: "native"`）**：零运行时依赖内置 5 个原生工具（`dist/index.mjs`），无需安装 Google Antigravity 或独立 `agy-fast` 即可独立运行；切回 `native` 时会自动将官方 MCP 标记块置为 `disabled: true`，**两种模式严格互斥，绝不双开**。
+> - **DSH 客户端设置面板（`./client`）**：已内置零依赖前端模块（`dist/client.mjs`），在 DSH 客户端「设置」侧栏提供独立的 **`agyfast4dsh`** 设置页，可直接查看健康状态告警、生效模式与探测到的 Node / `agy-fast` 路径，并可视化切换模式与全部开关。
 > - **更新 / 卸载 / 切换模式不影响已有对话**：本插件不拥有或改写 DSH 会话存储，也未注册消息投影（`registerMessageProjection`）；在对话轮次间隙更新、卸载或切换模式**不会损坏已有历史记录，也无需重开会话**。
 
 ---
@@ -107,10 +109,12 @@
       name: 'agyfast4dsh'
       config:
         enabled: true
-        mode: 'mcp-auto'      # 'mcp-auto' (自动配置官方 MCP，未安装则回退 native) | 'mcp' | 'native'
-        autoWritePatch: true  # 自动维护 profile cordis.patch.yml 中的官方 dsh-mcp-client 标记块
-        serverPath: ''        # 可选：显式指定上游 agy-fast dist/mcp-server.mjs 路径
-        mcpTimeoutMs: 180000  # MCP 调用超时（毫秒，10000–600000）
+        mode: 'mcp-auto'                 # 'mcp-auto' (默认自动检查并连接本地 agy-fast) | 'mcp' | 'native'
+        autoWritePatch: true             # 自动维护 profile cordis.patch.yml 中的官方 dsh-mcp-client 标记块
+        fallbackToNativeWhenMissing: false  # 未安装或异常时是否自动使用 Beta 原生模式（false 时默认 off 并提示安装）
+        autoSwitchToAutoOnDetect: true   # 每次启动检测到正常的本地 agy-fast 时自动切回 mcp-auto
+        serverPath: ''                   # 可选：显式指定上游 agy-fast dist/mcp-server.mjs 路径
+        mcpTimeoutMs: 180000             # MCP 调用超时（毫秒，10000–600000）
         toolPrefix: ''
         # tools: ['batch_search', 'apply_edits', 'read_slices', 'quick_outline', 'run_checks']
         injectRules: true
@@ -124,7 +128,9 @@
 | 配置键 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `enabled` | `true` | 总开关；为 `false` 时不注册任何工具或提示词 |
-| `mode` | `"mcp-auto"` | 运行模式（严格互斥）：`"mcp-auto"`（默认：探测本机系统 Node 与 `agy-fast`，自动配置 DSH 官方 `@deepseek-ai/dsh-mcp-client`，未检测到时回退至 Native Beta）、`"mcp"`（强制桥接本地 `agy-fast`）、`"native"`（强制内置 Native Beta 并自动停用官方 MCP 标记块）；`"auto"` 为 `"mcp-auto"` 兼容别名 |
+| `mode` | `"mcp-auto"` | 运行模式（严格互斥）：`"mcp-auto"`（默认：检测本地系统 Node 与 `agy-fast`，正常则自动配置官方 `@deepseek-ai/dsh-mcp-client`；缺失/异常时按 `fallbackToNativeWhenMissing` 决定保持 `off` 提示安装或回退 Beta）、`"mcp"`（强制桥接）、`"native"`（手动 Beta 原生模式并停用官方 MCP 块）；`"auto"` 为 `"mcp-auto"` 兼容别名 |
+| `fallbackToNativeWhenMissing` | `false` | **无 `agy-fast` 时默认使用 Beta 开关**：`false`（默认）在未安装或检测异常时停用（`off`）并提示安装 `agy-fast`；设为 `true` 时自动启用内置 Beta 原生模式 |
+| `autoSwitchToAutoOnDetect` | `true` | **启动自动切回默认模式开关**：每次拉起插件时检测本地 `agy-fast` 是否安装且健康；为 `true` 时检测到正常即自动切换为 `mcp-auto`，关闭可长期停留在 Beta |
 | `autoWritePatch` | `true` | 是否自动维护当前 profile `cordis.patch.yml` 中的 `# >>> agyfast4dsh: mcp-bridge >>>` 标记块（首次写入前自动备份 `cordis.patch.yml.bak-agyfast4dsh`） |
 | `serverPath` | `""` | 可选：显式指定上游 `agy-fast` 的 `dist/mcp-server.mjs` 或可执行文件路径 |
 | `mcpTimeoutMs` | `180000` | MCP 单次调用超时上限（毫秒，范围 `10000–600000`） |

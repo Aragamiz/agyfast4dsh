@@ -119,14 +119,28 @@ export function resolveSystemNodeBinary(): {
   };
 }
 
+export const AGY_FAST_INSTALL_URL = "https://github.com/INK-Q/agy-fast";
+
+export type AgyFastHealthStatus = "ok" | "missing" | "unhealthy";
+
+export interface AgyFastHealthReport {
+  status: AgyFastHealthStatus;
+  ok: boolean;
+  server?: DiscoveredMcpServer;
+  message: string;
+  hint: string;
+  installUrl: string;
+}
+
 export function discoverAgyFastServer(
   explicitPath?: string,
 ): DiscoveredMcpServer | undefined {
+  const disableDefault = process.env.AGYFAST4DSH_DISABLE_DEFAULT_DISCOVERY === "1";
   const candidates: Array<{ pathValue: string; source: string }> = [];
   if (explicitPath && explicitPath.trim()) {
     candidates.push({ pathValue: explicitPath.trim(), source: "config.serverPath" });
   }
-  if (process.env.AGY_FAST_SERVER_PATH?.trim()) {
+  if (!disableDefault && process.env.AGY_FAST_SERVER_PATH?.trim()) {
     candidates.push({
       pathValue: process.env.AGY_FAST_SERVER_PATH.trim(),
       source: "env.AGY_FAST_SERVER_PATH",
@@ -134,7 +148,7 @@ export function discoverAgyFastServer(
   }
 
   const home = os.homedir();
-  if (home) {
+  if (!disableDefault && home) {
     candidates.push(
       {
         pathValue: path.join(home, ".gemini", "config", "plugins", "agy-fast", "dist", "mcp-server.mjs"),
@@ -177,28 +191,137 @@ export function discoverAgyFastServer(
     }
   }
 
-  const onPath = findExecutableOnPath("agy-fast-mcp");
-  if (onPath) {
-    if (isScriptFile(onPath)) {
-      const nodeInfo = getNode();
+  if (!disableDefault) {
+    const onPath = findExecutableOnPath("agy-fast-mcp");
+    if (onPath) {
+      if (isScriptFile(onPath)) {
+        const nodeInfo = getNode();
+        return {
+          command: nodeInfo.command,
+          args: [onPath],
+          targetPath: onPath,
+          source: "PATH.agy-fast-mcp",
+          nodeMajor: nodeInfo.major,
+          needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode,
+        };
+      }
       return {
-        command: nodeInfo.command,
-        args: [onPath],
+        command: onPath,
+        args: [],
         targetPath: onPath,
         source: "PATH.agy-fast-mcp",
-        nodeMajor: nodeInfo.major,
-        needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode,
       };
     }
-    return {
-      command: onPath,
-      args: [],
-      targetPath: onPath,
-      source: "PATH.agy-fast-mcp",
-    };
   }
 
   return undefined;
+}
+
+export function checkAgyFastHealth(explicitPath?: string): AgyFastHealthReport {
+  const trimmedExplicit = explicitPath?.trim() || "";
+  if (trimmedExplicit) {
+    const resolvedExplicit = path.resolve(trimmedExplicit);
+    try {
+      const st = fs.statSync(resolvedExplicit);
+      if (!st.isFile()) {
+        return {
+          status: "unhealthy",
+          ok: false,
+          message: `Configured agy-fast serverPath is not a file: ${resolvedExplicit}`,
+          hint: "Check config.serverPath or reinstall agy-fast, or switch to Beta (native) mode.",
+          installUrl: AGY_FAST_INSTALL_URL,
+        };
+      }
+    } catch {
+      return {
+        status: "unhealthy",
+        ok: false,
+        message: `Configured agy-fast serverPath does not exist or is unreadable: ${resolvedExplicit}`,
+        hint: "Fix config.serverPath, install agy-fast, or switch to Beta (native) mode.",
+        installUrl: AGY_FAST_INSTALL_URL,
+      };
+    }
+  }
+
+  const server = discoverAgyFastServer(trimmedExplicit || undefined);
+  if (!server) {
+    return {
+      status: "missing",
+      ok: false,
+      message: "Local agy-fast installation was not detected.",
+      hint: `Install INK-Q/agy-fast (${AGY_FAST_INSTALL_URL}) for default auto-MCP mode, or switch manually to Beta (native) mode in Settings.`,
+      installUrl: AGY_FAST_INSTALL_URL,
+    };
+  }
+
+  // Verify the discovered server file is readable and non-empty.
+  try {
+    const st = fs.statSync(server.targetPath);
+    if (!st.isFile() || st.size === 0) {
+      return {
+        status: "unhealthy",
+        ok: false,
+        server,
+        message: `Detected agy-fast file is empty or corrupted: ${server.targetPath}`,
+        hint: `Reinstall INK-Q/agy-fast (${AGY_FAST_INSTALL_URL}) or switch to Beta (native) mode.`,
+        installUrl: AGY_FAST_INSTALL_URL,
+      };
+    }
+    fs.accessSync(server.targetPath, fs.constants.R_OK);
+  } catch (err) {
+    return {
+      status: "unhealthy",
+      ok: false,
+      server,
+      message: `Detected agy-fast file cannot be read (${err instanceof Error ? err.message : String(err)}): ${server.targetPath}`,
+      hint: `Check file permissions or reinstall INK-Q/agy-fast (${AGY_FAST_INSTALL_URL}).`,
+      installUrl: AGY_FAST_INSTALL_URL,
+    };
+  }
+
+  // Verify Node >= 20 for script-based MCP server launches.
+  if (isScriptFile(server.targetPath)) {
+    if (server.nodeMajor !== undefined && server.nodeMajor < 20) {
+      return {
+        status: "unhealthy",
+        ok: false,
+        server,
+        message: `Node.js >= 20 is required to run agy-fast (found v${server.nodeMajor} at ${server.command}).`,
+        hint: "Upgrade Node.js to >= 20, or switch to Beta (native) mode.",
+        installUrl: AGY_FAST_INSTALL_URL,
+      };
+    }
+    try {
+      if (!fs.statSync(server.command).isFile()) {
+        return {
+          status: "unhealthy",
+          ok: false,
+          server,
+          message: `Node runtime binary not found: ${server.command}`,
+          hint: "Install Node.js >= 20 or switch to Beta (native) mode.",
+          installUrl: AGY_FAST_INSTALL_URL,
+        };
+      }
+    } catch {
+      return {
+        status: "unhealthy",
+        ok: false,
+        server,
+        message: `Node runtime binary is inaccessible: ${server.command}`,
+        hint: "Install Node.js >= 20 or switch to Beta (native) mode.",
+        installUrl: AGY_FAST_INSTALL_URL,
+      };
+    }
+  }
+
+  return {
+    status: "ok",
+    ok: true,
+    server,
+    message: `Local agy-fast detected (${server.source}).`,
+    hint: "",
+    installUrl: AGY_FAST_INSTALL_URL,
+  };
 }
 
 export function resolveSafeMcpSpawnCwd(): string {

@@ -16,6 +16,8 @@ export interface AgyFastDshConfig {
   enabled: boolean;
   mode: AgyFastMode;
   autoWritePatch: boolean;
+  fallbackToNativeWhenMissing: boolean;
+  autoSwitchToAutoOnDetect: boolean;
   profilePatchPath: string;
   serverPath: string;
   mcpTimeoutMs: number;
@@ -34,6 +36,8 @@ export interface RawAgyFastDshConfig {
   enabled?: unknown;
   mode?: unknown;
   autoWritePatch?: unknown;
+  fallbackToNativeWhenMissing?: unknown;
+  autoSwitchToAutoOnDetect?: unknown;
   profilePatchPath?: unknown;
   serverPath?: unknown;
   mcpTimeoutMs?: unknown;
@@ -52,6 +56,8 @@ export const DEFAULT_CONFIG: Readonly<AgyFastDshConfig> = Object.freeze({
   enabled: true,
   mode: "mcp-auto",
   autoWritePatch: true,
+  fallbackToNativeWhenMissing: false,
+  autoSwitchToAutoOnDetect: true,
   profilePatchPath: "",
   serverPath: "",
   mcpTimeoutMs: 180_000,
@@ -115,6 +121,14 @@ export function resolveConfig(raw?: RawAgyFastDshConfig | null): AgyFastDshConfi
       typeof raw.autoWritePatch === "boolean"
         ? raw.autoWritePatch
         : DEFAULT_CONFIG.autoWritePatch,
+    fallbackToNativeWhenMissing:
+      typeof raw.fallbackToNativeWhenMissing === "boolean"
+        ? raw.fallbackToNativeWhenMissing
+        : DEFAULT_CONFIG.fallbackToNativeWhenMissing,
+    autoSwitchToAutoOnDetect:
+      typeof raw.autoSwitchToAutoOnDetect === "boolean"
+        ? raw.autoSwitchToAutoOnDetect
+        : DEFAULT_CONFIG.autoSwitchToAutoOnDetect,
     profilePatchPath:
       typeof raw.profilePatchPath === "string" ? raw.profilePatchPath.trim() : "",
     serverPath: typeof raw.serverPath === "string" ? raw.serverPath.trim() : "",

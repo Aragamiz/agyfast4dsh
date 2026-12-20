@@ -10,13 +10,18 @@ import {
 } from "./config.js";
 import { DebugLogger } from "./debug-logger.js";
 import {
+  AGY_FAST_INSTALL_URL,
+  type AgyFastHealthReport,
   buildMcpBridgeToolDefinitions,
+  checkAgyFastHealth,
   discoverAgyFastServer,
   StdioMcpBridgeClient,
 } from "./mcp-bridge.js";
 import { buildRoutingRules } from "./rules.js";
 import {
+  type AgyFastActiveMode,
   registerSettingsRoutes,
+  saveSettingsPatch,
   type WebServerServiceLike,
 } from "./settings-bridge.js";
 import { WorkspaceSnapshotProvider } from "./snapshot-provider.js";
@@ -143,7 +148,11 @@ export function apply(
     },
   };
 
-  let activeMode: "official-mcp-client" | "mcp-bridge" | "native" = "native";
+  const health: AgyFastHealthReport = checkAgyFastHealth(config.serverPath);
+
+  let effectiveMode = config.mode;
+  let autoSwitchedToAuto = false;
+  let activeMode: AgyFastActiveMode = "off";
   let routingPrefix = config.toolPrefix;
   let mcpBridge: StdioMcpBridgeClient | undefined;
   let mcpServerPath: string | undefined;
@@ -151,7 +160,28 @@ export function apply(
   let mcpCommand: string | undefined;
   let patchSync: AutoMcpPatchResult | undefined;
 
-  if (config.mode === "native") {
+  // On every startup, if local agy-fast is detected and healthy while in native mode
+  // (and autoSwitchToAutoOnDetect is enabled), automatically switch to mcp-auto.
+  if (config.mode === "native" && config.autoSwitchToAutoOnDetect && health.ok) {
+    effectiveMode = "mcp-auto";
+    autoSwitchedToAuto = true;
+    if (config.autoWritePatch) {
+      const autoSwitchSave = saveSettingsPatch(
+        { mode: "mcp-auto" },
+        {
+          currentConfig: config,
+          profilePatchPath: config.profilePatchPath || undefined,
+        },
+      );
+      patchSync = autoSwitchSave.patchSync;
+    }
+  }
+
+  const effectiveConfig: AgyFastDshConfig =
+    effectiveMode === config.mode ? config : { ...config, mode: effectiveMode };
+
+  if (effectiveMode === "native") {
+    activeMode = "native";
     if (config.autoWritePatch) {
       patchSync = syncOfficialMcpPatch({
         enabled: false,
@@ -159,17 +189,40 @@ export function apply(
         profilePatchPath: config.profilePatchPath || undefined,
       });
     }
+    if (!health.ok) {
+      logger.log("health:notice", {
+        status: health.status,
+        message: health.message,
+        hint: health.hint,
+        runningNativeBeta: true,
+      });
+    }
+  } else if (effectiveMode === "mcp") {
+    if (health.ok && health.server) {
+      mcpServerPath = health.server.targetPath;
+      mcpServerSource = health.server.source;
+      mcpCommand = health.server.command;
+      activeMode = "mcp-bridge";
+      mcpBridge = new StdioMcpBridgeClient({
+        server: health.server,
+        callTimeoutMs: config.mcpTimeoutMs,
+        logger,
+      });
+      disposers.push(() => mcpBridge?.dispose());
+    } else {
+      throw new Error(`[agyfast4dsh] mode='mcp' failed: ${health.message} ${health.hint}`);
+    }
   } else {
-    const discovered = discoverAgyFastServer(config.serverPath);
-    if (discovered) {
-      mcpServerPath = discovered.targetPath;
-      mcpServerSource = discovered.source;
-      mcpCommand = discovered.command;
+    // Default mode: 'mcp-auto' (and legacy alias 'auto')
+    if (health.ok && health.server) {
+      mcpServerPath = health.server.targetPath;
+      mcpServerSource = health.server.source;
+      mcpCommand = health.server.command;
 
-      if (config.autoWritePatch && (config.mode === "mcp-auto" || config.mode === "auto")) {
+      if (config.autoWritePatch && !patchSync) {
         patchSync = syncOfficialMcpPatch({
           enabled: true,
-          server: discovered,
+          server: health.server,
           toolCallTimeoutMs: config.mcpTimeoutMs,
           profilePatchPath: config.profilePatchPath || undefined,
         });
@@ -181,31 +234,54 @@ export function apply(
         activeMode = "official-mcp-client";
         routingPrefix = OFFICIAL_MCP_TOOL_PREFIX;
       } else {
-        // Either first-time auto-patch (takes effect after next DSH restart),
-        // non-profile test environment, or explicit mode='mcp': serve seamlessly via bridge.
+        // First-time auto-patch (takes effect after next DSH restart) or non-profile env:
+        // serve seamlessly via built-in bridge until restart.
         activeMode = "mcp-bridge";
         mcpBridge = new StdioMcpBridgeClient({
-          server: discovered,
+          server: health.server,
           callTimeoutMs: config.mcpTimeoutMs,
           logger,
         });
         disposers.push(() => mcpBridge?.dispose());
       }
-    } else if (config.mode === "mcp") {
-      throw new Error(
-        "[agyfast4dsh] mode='mcp' requires upstream agy-fast (dist/mcp-server.mjs or agy-fast-mcp), but none was found. Set config.serverPath or switch mode to 'mcp-auto' / 'native'.",
-      );
+    } else {
+      // agy-fast is missing or unhealthy: disable official MCP block to avoid broken boot.
+      if (config.autoWritePatch) {
+        patchSync = syncOfficialMcpPatch({
+          enabled: false,
+          toolCallTimeoutMs: config.mcpTimeoutMs,
+          profilePatchPath: config.profilePatchPath || undefined,
+        });
+      }
+      if (config.fallbackToNativeWhenMissing) {
+        activeMode = "native";
+        console.warn(
+          `[agyfast4dsh] ${health.message} Falling back to Beta (native) mode because fallbackToNativeWhenMissing=true.`,
+        );
+      } else {
+        activeMode = "off";
+        console.warn(
+          `[agyfast4dsh] ${health.message} Plugin is currently OFF. ${health.hint} (Install: ${AGY_FAST_INSTALL_URL})`,
+        );
+      }
+      logger.log("health:warning", {
+        status: health.status,
+        message: health.message,
+        hint: health.hint,
+        activeMode,
+        fallbackToNativeWhenMissing: config.fallbackToNativeWhenMissing,
+      });
     }
   }
 
   const tools = getOptionalService<DshToolsServiceLike>(ctx, "tools");
   const registeredToolNames: string[] = [];
-  if (activeMode !== "official-mcp-client") {
+  if (activeMode === "mcp-bridge" || activeMode === "native") {
     if (tools && typeof tools.register === "function") {
       const definitions =
         activeMode === "mcp-bridge" && mcpBridge
-          ? buildMcpBridgeToolDefinitions(config, mcpBridge, logger, workingDirectory)
-          : buildToolDefinitions(config, logger, workingDirectory);
+          ? buildMcpBridgeToolDefinitions(effectiveConfig, mcpBridge, logger, workingDirectory)
+          : buildToolDefinitions(effectiveConfig, logger, workingDirectory);
       disposers.push(registerToolsAtomically(tools, definitions));
       for (const def of definitions) registeredToolNames.push(def.name);
     } else {
@@ -221,7 +297,13 @@ export function apply(
     arch: process.arch,
     processCwd: process.cwd(),
     configuredMode: config.mode,
+    effectiveMode,
+    autoSwitchedToAuto,
     activeMode,
+    healthStatus: health.status,
+    healthMessage: health.message,
+    fallbackToNativeWhenMissing: config.fallbackToNativeWhenMissing,
+    autoSwitchToAutoOnDetect: config.autoSwitchToAutoOnDetect,
     routingPrefix,
     mcpCommand,
     mcpServerPath,
@@ -238,11 +320,18 @@ export function apply(
     debugLogPath: logger.logPath,
   });
 
-  if (config.injectRules || config.injectSnapshot) {
+  if (activeMode !== "off" && (config.injectRules || config.injectSnapshot)) {
     const sp = getOptionalService<SystemPromptServiceLike>(ctx, "systemPrompt");
     if (sp) {
       disposers.push(
-        ...attachSystemPrompt(sp, config, routingPrefix, snapshotProvider, logger, "immediate"),
+        ...attachSystemPrompt(
+          sp,
+          effectiveConfig,
+          routingPrefix,
+          snapshotProvider,
+          logger,
+          "immediate",
+        ),
       );
     } else if (typeof ctx.inject === "function") {
       // Optional injection: never block tool registration if systemPrompt is absent.
@@ -251,7 +340,7 @@ export function apply(
         if (!lateSp) return;
         const inner = attachSystemPrompt(
           lateSp,
-          config,
+          effectiveConfig,
           routingPrefix,
           snapshotProvider,
           logger,
@@ -275,8 +364,9 @@ export function apply(
 
   const attachSettings = (ws: WebServerServiceLike) =>
     registerSettingsRoutes(ws, {
-      getConfig: () => config,
+      getConfig: () => effectiveConfig,
       getActiveMode: () => activeMode,
+      getAutoSwitchedToAuto: () => autoSwitchedToAuto,
       profilePatchPath: config.profilePatchPath || undefined,
     });
 
@@ -335,6 +425,8 @@ export {
 } from "./config.js";
 export { DebugLogger, resolveDefaultDebugLogPath, summarizeValue } from "./debug-logger.js";
 export {
+  AGY_FAST_INSTALL_URL,
+  checkAgyFastHealth,
   discoverAgyFastServer,
   PLUGIN_VERSION,
   resolveDshPluginCacheDir,
@@ -342,6 +434,8 @@ export {
   resolveSystemNodeBinary,
   StdioMcpBridgeClient,
   buildMcpBridgeToolDefinitions,
+  type AgyFastHealthReport,
+  type AgyFastHealthStatus,
 } from "./mcp-bridge.js";
 export { buildRoutingRules } from "./rules.js";
 export {

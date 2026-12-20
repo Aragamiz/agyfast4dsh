@@ -13,7 +13,8 @@ import {
   resolveConfig,
 } from "./config.js";
 import {
-  discoverAgyFastServer,
+  type AgyFastHealthStatus,
+  checkAgyFastHealth,
   PLUGIN_VERSION,
   resolveSystemNodeBinary,
 } from "./mcp-bridge.js";
@@ -23,13 +24,24 @@ export const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::
 const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_PLUGIN_VERSION = PLUGIN_VERSION;
 
-export type AgyFastActiveMode = "official-mcp-client" | "mcp-bridge" | "native";
+export type AgyFastActiveMode = "official-mcp-client" | "mcp-bridge" | "native" | "off";
+
+export interface SettingsHealthInfo {
+  status: AgyFastHealthStatus;
+  ok: boolean;
+  message: string;
+  hint: string;
+  installUrl: string;
+}
 
 export interface SettingsSnapshot {
   configuredMode: AgyFastMode;
   mode: AgyFastMode;
   activeMode: AgyFastActiveMode;
+  autoSwitchedToAuto: boolean;
   autoWritePatch: boolean;
+  fallbackToNativeWhenMissing: boolean;
+  autoSwitchToAutoOnDetect: boolean;
   mcpTimeoutMs: number;
   debug: boolean;
   injectRules: boolean;
@@ -40,6 +52,7 @@ export interface SettingsSnapshot {
   needsElectronRunAsNode: boolean;
   detectedAgyFastPath: string | null;
   detectedAgyFastSource: string | null;
+  health: SettingsHealthInfo;
   patchPath: string | null;
   officialMcpActiveInPatch: boolean;
   restartRequired: boolean;
@@ -49,6 +62,8 @@ export interface SettingsSnapshot {
 export interface SettingsPatchInput {
   mode?: unknown;
   autoWritePatch?: unknown;
+  fallbackToNativeWhenMissing?: unknown;
+  autoSwitchToAutoOnDetect?: unknown;
   mcpTimeoutMs?: unknown;
   debug?: unknown;
   injectRules?: unknown;
@@ -77,6 +92,7 @@ export interface WebServerServiceLike {
 export interface GetSettingsSnapshotOptions {
   config: AgyFastDshConfig;
   activeMode: AgyFastActiveMode;
+  autoSwitchedToAuto?: boolean;
   patchPath?: string;
   restartRequired?: boolean;
   pluginVersion?: string;
@@ -116,7 +132,8 @@ export function getSettingsSnapshot(
 ): SettingsSnapshot {
   const { config, activeMode } = options;
   const nodeInfo = resolveSystemNodeBinary();
-  const discovered = discoverAgyFastServer(config.serverPath);
+  const health = checkAgyFastHealth(config.serverPath);
+  const discovered = health.server;
   const patchPath = resolveProfilePatchPath(
     options.patchPath || config.profilePatchPath || undefined,
   );
@@ -127,7 +144,10 @@ export function getSettingsSnapshot(
     configuredMode: config.mode,
     mode: config.mode,
     activeMode,
+    autoSwitchedToAuto: Boolean(options.autoSwitchedToAuto),
     autoWritePatch: config.autoWritePatch,
+    fallbackToNativeWhenMissing: config.fallbackToNativeWhenMissing,
+    autoSwitchToAutoOnDetect: config.autoSwitchToAutoOnDetect,
     mcpTimeoutMs: config.mcpTimeoutMs,
     debug: config.debug,
     injectRules: config.injectRules,
@@ -138,6 +158,13 @@ export function getSettingsSnapshot(
     needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode,
     detectedAgyFastPath: discovered?.targetPath ?? null,
     detectedAgyFastSource: discovered?.source ?? null,
+    health: {
+      status: health.status,
+      ok: health.ok,
+      message: health.message,
+      hint: health.hint,
+      installUrl: health.installUrl,
+    },
     patchPath: patchPath ?? null,
     officialMcpActiveInPatch,
     restartRequired: Boolean(options.restartRequired),
@@ -148,6 +175,8 @@ export function getSettingsSnapshot(
 interface PatchUpdateValues {
   mode: AgyFastMode;
   autoWritePatch: boolean;
+  fallbackToNativeWhenMissing: boolean;
+  autoSwitchToAutoOnDetect: boolean;
   mcpTimeoutMs: number;
   debug: boolean;
   injectRules: boolean;
@@ -192,6 +221,8 @@ function updateConfigBlockLines(
   const entries: Array<[string, string | number | boolean]> = [
     ["mode", updates.mode],
     ["autoWritePatch", updates.autoWritePatch],
+    ["fallbackToNativeWhenMissing", updates.fallbackToNativeWhenMissing],
+    ["autoSwitchToAutoOnDetect", updates.autoSwitchToAutoOnDetect],
     ["mcpTimeoutMs", updates.mcpTimeoutMs],
     ["debug", updates.debug],
     ["injectRules", updates.injectRules],
@@ -307,6 +338,8 @@ export function upsertAgyFastConfigInPatch(
     "  config:",
     `    mode: ${formatYamlScalar(updates.mode)}`,
     `    autoWritePatch: ${formatYamlScalar(updates.autoWritePatch)}`,
+    `    fallbackToNativeWhenMissing: ${formatYamlScalar(updates.fallbackToNativeWhenMissing)}`,
+    `    autoSwitchToAutoOnDetect: ${formatYamlScalar(updates.autoSwitchToAutoOnDetect)}`,
     `    mcpTimeoutMs: ${formatYamlScalar(updates.mcpTimeoutMs)}`,
     `    debug: ${formatYamlScalar(updates.debug)}`,
     `    injectRules: ${formatYamlScalar(updates.injectRules)}`,
@@ -378,6 +411,12 @@ export function saveSettingsPatch(
     ...options.currentConfig,
     ...(input.mode !== undefined ? { mode: input.mode } : {}),
     ...(input.autoWritePatch !== undefined ? { autoWritePatch: input.autoWritePatch } : {}),
+    ...(input.fallbackToNativeWhenMissing !== undefined
+      ? { fallbackToNativeWhenMissing: input.fallbackToNativeWhenMissing }
+      : {}),
+    ...(input.autoSwitchToAutoOnDetect !== undefined
+      ? { autoSwitchToAutoOnDetect: input.autoSwitchToAutoOnDetect }
+      : {}),
     ...(input.mcpTimeoutMs !== undefined ? { mcpTimeoutMs: input.mcpTimeoutMs } : {}),
     ...(input.debug !== undefined ? { debug: input.debug } : {}),
     ...(input.injectRules !== undefined ? { injectRules: input.injectRules } : {}),
@@ -400,6 +439,8 @@ export function saveSettingsPatch(
   const updated = upsertAgyFastConfigInPatch(original, {
     mode: merged.mode,
     autoWritePatch: merged.autoWritePatch,
+    fallbackToNativeWhenMissing: merged.fallbackToNativeWhenMissing,
+    autoSwitchToAutoOnDetect: merged.autoSwitchToAutoOnDetect,
     mcpTimeoutMs: merged.mcpTimeoutMs,
     debug: merged.debug,
     injectRules: merged.injectRules,
@@ -428,10 +469,10 @@ export function saveSettingsPatch(
       profilePatchPath: patchPath,
     });
   } else if (merged.autoWritePatch && (merged.mode === "mcp-auto" || merged.mode === "auto")) {
-    const discovered = discoverAgyFastServer(merged.serverPath);
+    const health = checkAgyFastHealth(merged.serverPath);
     patchSync = syncOfficialMcpPatch({
-      enabled: true,
-      server: discovered,
+      enabled: health.ok,
+      server: health.server,
       toolCallTimeoutMs: merged.mcpTimeoutMs,
       profilePatchPath: patchPath,
     });
@@ -510,6 +551,7 @@ function readJsonBody(req: IncomingMessage): Promise<unknown> {
 export interface RegisterSettingsRoutesOptions {
   getConfig: () => AgyFastDshConfig;
   getActiveMode: () => AgyFastActiveMode;
+  getAutoSwitchedToAuto?: () => boolean;
   profilePatchPath?: string;
   pluginVersion?: string;
 }
@@ -533,6 +575,7 @@ export function registerSettingsRoutes(
         const snapshot = getSettingsSnapshot({
           config: options.getConfig(),
           activeMode: options.getActiveMode(),
+          autoSwitchedToAuto: options.getAutoSwitchedToAuto?.(),
           patchPath: options.profilePatchPath,
           restartRequired: pendingRestart,
           pluginVersion: options.pluginVersion,
@@ -579,6 +622,7 @@ export function registerSettingsRoutes(
         const snapshot = getSettingsSnapshot({
           config: nextConfig,
           activeMode: options.getActiveMode(),
+          autoSwitchedToAuto: options.getAutoSwitchedToAuto?.(),
           patchPath: result.patchPath || options.profilePatchPath,
           restartRequired: pendingRestart,
           pluginVersion: options.pluginVersion,

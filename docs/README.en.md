@@ -23,9 +23,11 @@
 > [!NOTE]
 > **`v0.1.0-beta.2` Dual-Mode Architecture & Safety**
 >
-> - **Default mode (`mode: "mcp-auto"`, recommended)**: Discovers your system Node (`>=20`) and local [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) (`dist/mcp-server.mjs` / `agy-fast-mcp`), then writes a managed `@deepseek-ai/dsh-mcp-client` block into your profile's `cordis.patch.yml` (following the official `dsh-windows-mcp` pattern). After restarting DSH, the official MCP client hosts `mcp__agyfast__*` while `agyfast4dsh` registers zero duplicate tools and supplies matching routing rules + cached workspace snapshots.
-> - **Native Beta mode (`mode: "native"`, also automatic fallback when `agy-fast` is not installed)**: Zero-dependency bundled engine (`dist/index.mjs`) with 5 native tools — requires neither Google Antigravity nor a separate `agy-fast` install. Switching to `native` automatically sets the official MCP block to `disabled: true` to enforce strict mutual exclusion.
-> - **Client Settings UI (`./client`)**: Ships a zero-dependency frontend bundle (`dist/client.mjs`) that registers an **`agyfast4dsh`** section in DSH Settings to inspect active mode / discovered paths and toggle options without hand-editing YAML.
+> - **Default mode (`mode: "mcp-auto"`, recommended)**: Checks system Node (`>=20`) and local [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) health on every startup.
+>   - **Healthy install detected**: Auto-configures `@deepseek-ai/dsh-mcp-client` in `cordis.patch.yml` (after restart, official MCP hosts `mcp__agyfast__*` with zero duplicate tools). If currently in `native` mode with `autoSwitchToAutoOnDetect: true` (default), automatically switches back to `mcp-auto`.
+>   - **Missing or unhealthy**: Stays **OFF (`activeMode: "off"`) by default** and prompts to install/fix `agy-fast` in logs and Settings UI; users can switch manually to Beta (`native`) with one click or enable `fallbackToNativeWhenMissing: true`.
+> - **Native Beta mode (`mode: "native"`)**: Zero-dependency bundled engine (`dist/index.mjs`) with 5 native tools — requires neither Google Antigravity nor a separate `agy-fast` install. Automatically disables the official MCP block to enforce mutual exclusion.
+> - **Client Settings UI (`./client`)**: Ships a zero-dependency frontend bundle (`dist/client.mjs`) in DSH Settings with health alerts, one-click switch to Beta, and toggles for `fallbackToNativeWhenMissing` and `autoSwitchToAutoOnDetect`.
 > - **Zero impact on existing conversations**: Owns no DSH session storage and registers no `registerMessageProjection`. Updating, uninstalling, or switching modes between turns keeps all history intact.
 
 ---
@@ -76,10 +78,12 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
       name: 'agyfast4dsh'
       config:
         enabled: true
-        mode: 'mcp-auto'      # 'mcp-auto' (auto-configure official dsh-mcp-client, else Native Beta) | 'mcp' | 'native'
-        autoWritePatch: true  # Auto-manage marked @deepseek-ai/dsh-mcp-client block in profile cordis.patch.yml
-        serverPath: ''        # Optional path to upstream agy-fast dist/mcp-server.mjs
-        mcpTimeoutMs: 180000  # MCP call timeout (ms)
+        mode: 'mcp-auto'                 # 'mcp-auto' (check & auto-configure local agy-fast; OFF by default if missing) | 'mcp' | 'native'
+        autoWritePatch: true             # Auto-manage marked @deepseek-ai/dsh-mcp-client block in profile cordis.patch.yml
+        fallbackToNativeWhenMissing: false  # Auto-fallback to Beta (native) when agy-fast is missing/unhealthy
+        autoSwitchToAutoOnDetect: true   # Auto-switch from native back to mcp-auto on startup once healthy agy-fast is detected
+        serverPath: ''                   # Optional path to upstream agy-fast dist/mcp-server.mjs
+        mcpTimeoutMs: 180000             # MCP call timeout (ms)
         toolPrefix: ''
         injectRules: true
         injectSnapshot: true

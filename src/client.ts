@@ -76,11 +76,22 @@ interface BrowserGlobalLike {
   }>;
 }
 
+interface SettingsHealthInfo {
+  status: "ok" | "missing" | "unhealthy";
+  ok: boolean;
+  message: string;
+  hint: string;
+  installUrl: string;
+}
+
 interface SettingsSnapshot {
   configuredMode: "mcp-auto" | "auto" | "mcp" | "native";
   mode: "mcp-auto" | "auto" | "mcp" | "native";
-  activeMode: "official-mcp-client" | "mcp-bridge" | "native";
+  activeMode: "official-mcp-client" | "mcp-bridge" | "native" | "off";
+  autoSwitchedToAuto?: boolean;
   autoWritePatch: boolean;
+  fallbackToNativeWhenMissing: boolean;
+  autoSwitchToAutoOnDetect: boolean;
   mcpTimeoutMs: number;
   debug: boolean;
   injectRules: boolean;
@@ -91,6 +102,7 @@ interface SettingsSnapshot {
   needsElectronRunAsNode: boolean;
   detectedAgyFastPath: string | null;
   detectedAgyFastSource: string | null;
+  health?: SettingsHealthInfo;
   patchPath: string | null;
   officialMcpActiveInPatch: boolean;
   restartRequired: boolean;
@@ -100,6 +112,8 @@ interface SettingsSnapshot {
 interface DraftSettings {
   mode: "mcp-auto" | "mcp" | "native";
   autoWritePatch: boolean;
+  fallbackToNativeWhenMissing: boolean;
+  autoSwitchToAutoOnDetect: boolean;
   mcpTimeoutMs: number;
   debug: boolean;
   injectRules: boolean;
@@ -146,6 +160,13 @@ const CSS = [
   ".agf-msg--ok{color:var(--dsw-alias-state-success-primary)}",
   ".agf-msg--warn{color:var(--dsw-alias-state-warning-primary)}",
   ".agf-msg--err{color:var(--dsw-alias-state-error-primary)}",
+  ".agf-alert{border:1px solid var(--dsw-alias-state-warning-primary);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;background:var(--dsw-alias-bg-module-platform)}",
+  ".agf-alert--err{border-color:var(--dsw-alias-state-error-primary)}",
+  ".agf-alert--ok{border-color:var(--dsw-alias-state-success-primary)}",
+  ".agf-alert__title{margin:0;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}",
+  ".agf-alert__body{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:break-word}",
+  ".agf-alert__actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:2px}",
+  ".agf-link{font-size:12px;color:var(--dsw-alias-brand-primary);text-decoration:underline}",
 ].join("");
 
 const ZH = {
@@ -171,6 +192,10 @@ const ZH = {
   injectSnapshotHint: "自动缓存并注入轻量工作区结构快照。",
   autoWritePatchLabel: "自动同步 MCP 补丁 (autoWritePatch)",
   autoWritePatchHint: "切换 mcp-auto / native 时自动维护 cordis.patch.yml 中的桥接块。",
+  fallbackBetaLabel: "无 agy-fast 时默认使用 Beta 模式 (fallbackToNativeWhenMissing)",
+  fallbackBetaHint: "关闭时（默认）：未安装或 agy-fast 异常将保持停用 (off) 并提示安装；开启时自动回退至内置 Beta 模式。",
+  autoSwitchLabel: "启动检测到 agy-fast 自动切回默认模式 (autoSwitchToAutoOnDetect)",
+  autoSwitchHint: "每次启动检查本机 agy-fast 安装状态，若正常则自动切换为 mcp-auto；关闭以长期停留在 Beta。",
   debugLabel: "调试日志 (debug)",
   debugHint: "开启详细 JSONL 调试日志输出。",
   save: "保存设置",
@@ -183,7 +208,13 @@ const ZH = {
   loading: "正在读取状态…",
   activeOfficial: "官方 MCP 客户端 (official-mcp-client)",
   activeBridge: "内置 stdio 桥接 (mcp-bridge)",
-  activeNative: "原生内置模式 (native)",
+  activeNative: "原生 Beta 模式 (native)",
+  activeOff: "已停用 (off · 未安装或异常)",
+  missingTitle: "未检测到本地 agy-fast（当前默认已停用）",
+  unhealthyTitle: "本地 agy-fast 检测异常",
+  installLink: "前往安装 INK-Q/agy-fast",
+  switchToBetaBtn: "手动切换为 Beta 模式",
+  autoSwitchedBanner: "本次启动已检测到正常的本地 agy-fast，已自动切换为默认 mcp-auto 模式。",
 };
 
 const EN = {
@@ -200,7 +231,7 @@ const EN = {
   modeHint: "mcp-auto syncs DSH's built-in MCP client patch; native uses the bundled implementation.",
   modeMcpAuto: "mcp-auto (recommended)",
   modeMcp: "mcp (forced stdio bridge)",
-  modeNative: "native (built-in only)",
+  modeNative: "native (Beta built-in)",
   timeoutLabel: "MCP timeout (ms)",
   timeoutHint: "Per-call timeout limit, range 10000–600000 ms.",
   injectRulesLabel: "Inject routing rules (injectRules)",
@@ -209,6 +240,10 @@ const EN = {
   injectSnapshotHint: "Cache and inject a lightweight workspace overview into context.",
   autoWritePatchLabel: "Auto-sync MCP patch (autoWritePatch)",
   autoWritePatchHint: "Keep the bridge block in cordis.patch.yml synced when toggling modes.",
+  fallbackBetaLabel: "Fallback to Beta when agy-fast is missing",
+  fallbackBetaHint: "Off (default): stay OFF and prompt to install agy-fast when missing/unhealthy. On: automatically fall back to Beta (native) mode.",
+  autoSwitchLabel: "Auto-switch to mcp-auto when agy-fast is detected",
+  autoSwitchHint: "Check local agy-fast on every startup and automatically switch to mcp-auto once healthy. Disable to stay on Beta.",
   debugLabel: "Debug logging (debug)",
   debugHint: "Write detailed JSONL debug logs for troubleshooting.",
   save: "Save settings",
@@ -221,7 +256,13 @@ const EN = {
   loading: "Loading settings…",
   activeOfficial: "Official MCP client (official-mcp-client)",
   activeBridge: "Built-in stdio bridge (mcp-bridge)",
-  activeNative: "Native mode (native)",
+  activeNative: "Native Beta mode (native)",
+  activeOff: "Off (missing or unhealthy agy-fast)",
+  missingTitle: "Local agy-fast not detected (OFF by default)",
+  unhealthyTitle: "Local agy-fast health check failed",
+  installLink: "Install INK-Q/agy-fast",
+  switchToBetaBtn: "Switch manually to Beta mode",
+  autoSwitchedBanner: "Detected healthy local agy-fast on startup and automatically switched to mcp-auto.",
 };
 
 type Dict = typeof ZH;
@@ -272,6 +313,8 @@ function toDraft(snap: SettingsSnapshot): DraftSettings {
   return {
     mode: mode === "mcp" || mode === "native" ? mode : "mcp-auto",
     autoWritePatch: snap.autoWritePatch !== false,
+    fallbackToNativeWhenMissing: Boolean(snap.fallbackToNativeWhenMissing),
+    autoSwitchToAutoOnDetect: snap.autoSwitchToAutoOnDetect !== false,
     mcpTimeoutMs: typeof snap.mcpTimeoutMs === "number" ? snap.mcpTimeoutMs : 180000,
     debug: Boolean(snap.debug),
     injectRules: snap.injectRules !== false,
@@ -282,6 +325,7 @@ function toDraft(snap: SettingsSnapshot): DraftSettings {
 function activeModeLabel(activeMode: SettingsSnapshot["activeMode"], t: Dict): string {
   if (activeMode === "official-mcp-client") return t.activeOfficial;
   if (activeMode === "mcp-bridge") return t.activeBridge;
+  if (activeMode === "off") return t.activeOff;
   return t.activeNative;
 }
 
@@ -354,45 +398,69 @@ if (g.__ModuleLoader__ && typeof g.__ModuleLoader__.load === "function") {
           load();
         }, [load]);
 
+        const submitPayload = React.useCallback(
+          (payload: Record<string, unknown>) => {
+            if (typeof g.fetch !== "function") return;
+            setSaving(true);
+            setError(null);
+            setNotice(null);
+            g.fetch(SETTINGS_PATH, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(payload),
+            })
+              .then((res) => readJson(res).then((body) => ({ ok: res.ok, status: res.status, body })))
+              .then(({ ok, status, body }) => {
+                setSaving(false);
+                if (!ok || body?.ok === false) {
+                  setError(String(body?.error || `${t.saveFailed} (HTTP ${status})`));
+                  return;
+                }
+                if (body?.snapshot && typeof body.snapshot === "object") {
+                  const nextSnap = body.snapshot as SettingsSnapshot;
+                  setSnapshot(nextSnap);
+                  setDraft(toDraft(nextSnap));
+                }
+                setNotice(t.savedNotice);
+              })
+              .catch(() => {
+                setSaving(false);
+                setError(t.saveFailed);
+              });
+          },
+          [t.saveFailed, t.savedNotice],
+        );
+
         const save = React.useCallback(() => {
-          if (!draft || typeof g.fetch !== "function") return;
-          setSaving(true);
-          setError(null);
-          setNotice(null);
+          if (!draft) return;
           const timeoutVal = Number.isFinite(draft.mcpTimeoutMs)
             ? Math.min(600000, Math.max(10000, Math.trunc(draft.mcpTimeoutMs)))
             : 180000;
-          g.fetch(SETTINGS_PATH, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              mode: draft.mode,
-              autoWritePatch: draft.autoWritePatch,
-              mcpTimeoutMs: timeoutVal,
-              debug: draft.debug,
-              injectRules: draft.injectRules,
-              injectSnapshot: draft.injectSnapshot,
-            }),
-          })
-            .then((res) => readJson(res).then((body) => ({ ok: res.ok, status: res.status, body })))
-            .then(({ ok, status, body }) => {
-              setSaving(false);
-              if (!ok || body?.ok === false) {
-                setError(String(body?.error || `${t.saveFailed} (HTTP ${status})`));
-                return;
-              }
-              if (body?.snapshot && typeof body.snapshot === "object") {
-                const nextSnap = body.snapshot as SettingsSnapshot;
-                setSnapshot(nextSnap);
-                setDraft(toDraft(nextSnap));
-              }
-              setNotice(t.savedNotice);
-            })
-            .catch(() => {
-              setSaving(false);
-              setError(t.saveFailed);
-            });
-        }, [draft, t.saveFailed, t.savedNotice]);
+          submitPayload({
+            mode: draft.mode,
+            autoWritePatch: draft.autoWritePatch,
+            fallbackToNativeWhenMissing: draft.fallbackToNativeWhenMissing,
+            autoSwitchToAutoOnDetect: draft.autoSwitchToAutoOnDetect,
+            mcpTimeoutMs: timeoutVal,
+            debug: draft.debug,
+            injectRules: draft.injectRules,
+            injectSnapshot: draft.injectSnapshot,
+          });
+        }, [draft, submitPayload]);
+
+        const switchToBetaNow = React.useCallback(() => {
+          if (!draft) return;
+          submitPayload({
+            mode: "native",
+            autoWritePatch: draft.autoWritePatch,
+            fallbackToNativeWhenMissing: draft.fallbackToNativeWhenMissing,
+            autoSwitchToAutoOnDetect: draft.autoSwitchToAutoOnDetect,
+            mcpTimeoutMs: draft.mcpTimeoutMs,
+            debug: draft.debug,
+            injectRules: draft.injectRules,
+            injectSnapshot: draft.injectSnapshot,
+          });
+        }, [draft, submitPayload]);
 
         if (loading && !snapshot) {
           return h("div", { className: "agf-set" }, h("div", { className: "agf-msg" }, t.loading));
@@ -404,6 +472,8 @@ if (g.__ModuleLoader__ && typeof g.__ModuleLoader__.load === "function") {
         const agyFastText = snapshot?.detectedAgyFastPath
           ? `${snapshot.detectedAgyFastPath}${snapshot.detectedAgyFastSource ? ` [${snapshot.detectedAgyFastSource}]` : ""}`
           : t.notFound;
+        const health = snapshot?.health;
+        const showHealthAlert = Boolean(health && !health.ok);
 
         return h(
           "div",
@@ -413,9 +483,58 @@ if (g.__ModuleLoader__ && typeof g.__ModuleLoader__.load === "function") {
             { className: "agf-set__head" },
             h("h2", { className: "agf-set__title" }, t.title),
             snapshot
-              ? h("span", { className: "agf-set__ver" }, `v${snapshot.pluginVersion || "0.1.0"}`)
+              ? h("span", { className: "agf-set__ver" }, `v${snapshot.pluginVersion || "0.1.0-beta.2"}`)
               : null,
           ),
+          snapshot?.autoSwitchedToAuto
+            ? h(
+                "div",
+                { className: "agf-alert agf-alert--ok" },
+                h("p", { className: "agf-alert__body" }, t.autoSwitchedBanner),
+              )
+            : null,
+          showHealthAlert && health
+            ? h(
+                "div",
+                {
+                  className:
+                    health.status === "unhealthy" ? "agf-alert agf-alert--err" : "agf-alert",
+                },
+                h(
+                  "h3",
+                  { className: "agf-alert__title" },
+                  health.status === "unhealthy" ? t.unhealthyTitle : t.missingTitle,
+                ),
+                h("p", { className: "agf-alert__body" }, health.message),
+                health.hint ? h("p", { className: "agf-alert__body" }, health.hint) : null,
+                h(
+                  "div",
+                  { className: "agf-alert__actions" },
+                  h(
+                    "a",
+                    {
+                      className: "agf-link",
+                      href: health.installUrl || "https://github.com/INK-Q/agy-fast",
+                      target: "_blank",
+                      rel: "noreferrer",
+                    },
+                    t.installLink,
+                  ),
+                  draft && draft.mode !== "native"
+                    ? h(
+                        "button",
+                        {
+                          type: "button",
+                          className: "agf-btn agf-btn--ghost",
+                          disabled: saving,
+                          onClick: switchToBetaNow,
+                        },
+                        t.switchToBetaBtn,
+                      )
+                    : null,
+                ),
+              )
+            : null,
           snapshot?.restartRequired && !notice
             ? h("div", { className: "agf-msg agf-msg--warn" }, t.restartBanner)
             : null,
@@ -435,9 +554,11 @@ if (g.__ModuleLoader__ && typeof g.__ModuleLoader__.load === "function") {
                       "span",
                       {
                         className:
-                          snapshot.activeMode === "native"
-                            ? "agf-badge"
-                            : "agf-badge agf-badge--ok",
+                          snapshot.activeMode === "off"
+                            ? "agf-badge agf-badge--warn"
+                            : snapshot.activeMode === "native"
+                              ? "agf-badge"
+                              : "agf-badge agf-badge--ok",
                       },
                       activeModeLabel(snapshot.activeMode, t),
                     )
@@ -539,6 +660,48 @@ if (g.__ModuleLoader__ && typeof g.__ModuleLoader__.load === "function") {
                     onChange: (ev: { target: { checked: boolean } }) => {
                       const checked = Boolean(ev.target.checked);
                       setDraft((prev) => (prev ? { ...prev, injectSnapshot: checked } : prev));
+                    },
+                  }),
+                ),
+                h(
+                  "div",
+                  { className: "agf-field" },
+                  h(
+                    "div",
+                    { className: "agf-field__meta" },
+                    h("label", { className: "agf-field__label" }, t.fallbackBetaLabel),
+                    h("span", { className: "agf-field__hint" }, t.fallbackBetaHint),
+                  ),
+                  h("input", {
+                    type: "checkbox",
+                    className: "agf-switch",
+                    checked: draft.fallbackToNativeWhenMissing,
+                    onChange: (ev: { target: { checked: boolean } }) => {
+                      const checked = Boolean(ev.target.checked);
+                      setDraft((prev) =>
+                        prev ? { ...prev, fallbackToNativeWhenMissing: checked } : prev,
+                      );
+                    },
+                  }),
+                ),
+                h(
+                  "div",
+                  { className: "agf-field" },
+                  h(
+                    "div",
+                    { className: "agf-field__meta" },
+                    h("label", { className: "agf-field__label" }, t.autoSwitchLabel),
+                    h("span", { className: "agf-field__hint" }, t.autoSwitchHint),
+                  ),
+                  h("input", {
+                    type: "checkbox",
+                    className: "agf-switch",
+                    checked: draft.autoSwitchToAutoOnDetect,
+                    onChange: (ev: { target: { checked: boolean } }) => {
+                      const checked = Boolean(ev.target.checked);
+                      setDraft((prev) =>
+                        prev ? { ...prev, autoSwitchToAutoOnDetect: checked } : prev,
+                      );
                     },
                   }),
                 ),

@@ -10,6 +10,8 @@
         enabled: true
         mode: 'mcp-auto'
         autoWritePatch: true
+        fallbackToNativeWhenMissing: false
+        autoSwitchToAutoOnDetect: true
         serverPath: ''
         mcpTimeoutMs: 180000
         toolPrefix: ''

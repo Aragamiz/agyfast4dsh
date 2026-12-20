@@ -158,6 +158,7 @@ test("config resolution, prefixing, subset filtering, and disabled mode", () => 
   const disposePrefixed = plugin.apply(prefixed.ctx, {
     mode: "native",
     autoWritePatch: false,
+    autoSwitchToAutoOnDetect: false,
     tools: ["batch_search", "quick_outline"],
     toolPrefix: "fast_",
   });
@@ -179,19 +180,35 @@ test("atomic rollback when a tool registration fails mid-way", () => {
     return () => fake.registered.delete(def.name);
   };
 
-  assert.throws(() => plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false }), /boom/);
+  assert.throws(
+    () =>
+      plugin.apply(fake.ctx, {
+        mode: "native",
+        autoWritePatch: false,
+        autoSwitchToAutoOnDetect: false,
+      }),
+    /boom/,
+  );
   assert.equal(fake.registered.size, 0);
 });
 
 test("optional systemPrompt degrades gracefully and attaches on late inject", () => {
   const noSp = createFakeContext({ withSystemPrompt: false, lateSystemPrompt: false });
-  const d1 = plugin.apply(noSp.ctx, { mode: "native", autoWritePatch: false });
+  const d1 = plugin.apply(noSp.ctx, {
+    mode: "native",
+    autoWritePatch: false,
+    autoSwitchToAutoOnDetect: false,
+  });
   assert.equal(noSp.registered.size, 5);
   assert.equal(noSp.sections.size, 0);
   d1();
 
   const lateSp = createFakeContext({ withSystemPrompt: true, lateSystemPrompt: true });
-  const d2 = plugin.apply(lateSp.ctx, { mode: "native", autoWritePatch: false });
+  const d2 = plugin.apply(lateSp.ctx, {
+    mode: "native",
+    autoWritePatch: false,
+    autoSwitchToAutoOnDetect: false,
+  });
   assert.equal(lateSp.registered.size, 5);
   assert.equal(lateSp.sections.size, 0);
   const cleanups = lateSp.triggerLateSystemPrompt();
@@ -205,7 +222,11 @@ test("optional systemPrompt degrades gracefully and attaches on late inject", ()
 test("end-to-end tool execution, concurrency flags, session cwd, and abort guard", async () => {
   const ws = await makeTempWorkspace();
   const fake = createFakeContext();
-  const dispose = plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false });
+  const dispose = plugin.apply(fake.ctx, {
+    mode: "native",
+    autoWritePatch: false,
+    autoSwitchToAutoOnDetect: false,
+  });
   const execCtx = { agent: { session: { header: { cwd: ws } } } };
 
   try {
@@ -379,6 +400,7 @@ test("debug mode writes structured JSONL events with safe arg summaries", async 
   const dispose = plugin.apply(fake.ctx, {
     mode: "native",
     autoWritePatch: false,
+    autoSwitchToAutoOnDetect: false,
     debug: true,
     debugLogPath: logPath,
   });
@@ -429,7 +451,11 @@ test("debug mode writes structured JSONL events with safe arg summaries", async 
 test("dsh-tools error contract: invalid args/cwd/failures throw while run_checks non-zero resolves", async () => {
   const ws = await makeTempWorkspace();
   const fake = createFakeContext();
-  const dispose = plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false });
+  const dispose = plugin.apply(fake.ctx, {
+    mode: "native",
+    autoWritePatch: false,
+    autoSwitchToAutoOnDetect: false,
+  });
   const execCtx = { agent: { session: { header: { cwd: ws } } } };
 
   try {
@@ -507,7 +533,11 @@ test("F2/F3: dynamic workingDirectory.ensure and in-flight AbortSignal cancellat
   const origGet = fake.ctx.get.bind(fake.ctx);
   fake.ctx.get = (name) => (name === "workingDirectory" ? fake.ctx.workingDirectory : origGet(name));
 
-  const dispose = plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false });
+  const dispose = plugin.apply(fake.ctx, {
+    mode: "native",
+    autoWritePatch: false,
+    autoSwitchToAutoOnDetect: false,
+  });
   const execCtx = { agent: { session: { header: { cwd: ws1 } } } };
 
   try {
@@ -675,11 +705,12 @@ test("MCP Bridge mode: auto-discovery, AGY_FAST_CACHE_DIR, error throwing, and f
   assert.match(mcpRules, /mcp__agyfast__batch_search/);
   dSecond();
 
-  // Switch back to native Beta: auto-disables official MCP block to enforce mutual exclusion
+  // Switch back to native Beta (with autoSwitchToAutoOnDetect: false): auto-disables official MCP block
   const nativeBoot = createFakeContext();
   const dNative = plugin.apply(nativeBoot.ctx, {
     mode: "native",
     autoWritePatch: true,
+    autoSwitchToAutoOnDetect: false,
     profilePatchPath: patchPath,
   });
   assert.equal(nativeBoot.registered.size, 5);
@@ -694,7 +725,11 @@ test("MCP Bridge mode: auto-discovery, AGY_FAST_CACHE_DIR, error throwing, and f
 test("C1/C4: apply_edits abort before write, apply_edits(verify) in-flight abort, batch_search abort, and PLUGIN_VERSION", async () => {
   const ws = await makeTempWorkspace();
   const fake = createFakeContext();
-  const dispose = plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false });
+  const dispose = plugin.apply(fake.ctx, {
+    mode: "native",
+    autoWritePatch: false,
+    autoSwitchToAutoOnDetect: false,
+  });
   const execCtx = { agent: { session: { header: { cwd: ws } } } };
 
   try {
@@ -768,7 +803,11 @@ test("C1/C4: apply_edits abort before write, apply_edits(verify) in-flight abort
     const origGet = fakeDelayed.ctx.get.bind(fakeDelayed.ctx);
     fakeDelayed.ctx.get = (name) =>
       name === "workingDirectory" ? fakeDelayed.ctx.workingDirectory : origGet(name);
-    const disposeDelayed = plugin.apply(fakeDelayed.ctx, { mode: "native", autoWritePatch: false });
+    const disposeDelayed = plugin.apply(fakeDelayed.ctx, {
+      mode: "native",
+      autoWritePatch: false,
+      autoSwitchToAutoOnDetect: false,
+    });
     try {
       const delayedSearch = fakeDelayed.registered.get("batch_search");
       const acSearch = new AbortController();
@@ -835,7 +874,13 @@ test("client UI settings bridge: snapshot, patch persistence, loopback guard, an
     assert.equal(snap.pluginVersion, plugin.PLUGIN_VERSION);
 
     const saved = plugin.saveSettingsPatch(
-      { mode: "native", debug: true, mcpTimeoutMs: 240_000 },
+      {
+        mode: "native",
+        debug: true,
+        mcpTimeoutMs: 240_000,
+        fallbackToNativeWhenMissing: true,
+        autoSwitchToAutoOnDetect: false,
+      },
       { currentConfig: cfg, profilePatchPath: patchPath },
     );
     assert.equal(saved.ok, true);
@@ -844,6 +889,8 @@ test("client UI settings bridge: snapshot, patch persistence, loopback guard, an
     assert.match(updatedPatch, /mode:\s*'native'/);
     assert.match(updatedPatch, /debug:\s*true/);
     assert.match(updatedPatch, /mcpTimeoutMs:\s*240000/);
+    assert.match(updatedPatch, /fallbackToNativeWhenMissing:\s*true/);
+    assert.match(updatedPatch, /autoSwitchToAutoOnDetect:\s*false/);
 
     // Verify webServer optional route registration in apply()
     const routes = [];
@@ -856,10 +903,116 @@ test("client UI settings bridge: snapshot, patch persistence, loopback guard, an
     };
     const origGet = fake.ctx.get.bind(fake.ctx);
     fake.ctx.get = (name) => (name === "webServer" ? fake.ctx.webServer : origGet(name));
-    const dispose = plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false });
+    const dispose = plugin.apply(fake.ctx, {
+      mode: "native",
+      autoWritePatch: false,
+      autoSwitchToAutoOnDetect: false,
+    });
     assert.ok(routes.some((r) => r.path === plugin.SETTINGS_ROUTE));
     dispose();
   } finally {
+    await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test("health validation: missing/unhealthy agy-fast defaults OFF, optional Beta fallback, and startup auto-switch to mcp-auto", async () => {
+  const ws = await makeTempWorkspace();
+  const patchPath = path.join(ws, "cordis.patch.yml");
+  await fs.writeFile(
+    patchPath,
+    [
+      "- id: agyfast4dsh",
+      "  config:",
+      "    mode: 'native'",
+      "    autoWritePatch: true",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  const prevDisable = process.env.AGYFAST4DSH_DISABLE_DEFAULT_DISCOVERY;
+  process.env.AGYFAST4DSH_DISABLE_DEFAULT_DISCOVERY = "1";
+
+  try {
+    // 1) Missing agy-fast + default fallbackToNativeWhenMissing=false => OFF (0 tools, 0 prompts, settings route still mounted)
+    const missingHealth = plugin.checkAgyFastHealth();
+    assert.equal(missingHealth.status, "missing");
+    assert.equal(missingHealth.ok, false);
+    assert.match(missingHealth.installUrl, /INK-Q\/agy-fast/);
+
+    const routes = [];
+    const offFake = createFakeContext();
+    offFake.ctx.webServer = {
+      register(entry) {
+        routes.push(entry);
+        return () => {};
+      },
+    };
+    const origGet = offFake.ctx.get.bind(offFake.ctx);
+    offFake.ctx.get = (name) => (name === "webServer" ? offFake.ctx.webServer : origGet(name));
+    const dOff = plugin.apply(offFake.ctx, {
+      mode: "mcp-auto",
+      autoWritePatch: false,
+    });
+    assert.equal(offFake.registered.size, 0);
+    assert.equal(offFake.sections.size, 0);
+    assert.ok(routes.some((r) => r.path === plugin.SETTINGS_ROUTE));
+    dOff();
+
+    // 2) Missing agy-fast + fallbackToNativeWhenMissing=true => automatically runs Beta native (5 tools)
+    const fbFake = createFakeContext();
+    const dFb = plugin.apply(fbFake.ctx, {
+      mode: "mcp-auto",
+      autoWritePatch: false,
+      fallbackToNativeWhenMissing: true,
+    });
+    assert.equal(fbFake.registered.size, 5);
+    assert.equal(fbFake.sections.size, 1);
+    dFb();
+
+    // 3) Unhealthy (empty/corrupted) agy-fast file => status 'unhealthy' and defaults OFF
+    const emptyServer = path.join(ws, "empty-mcp-server.mjs");
+    await fs.writeFile(emptyServer, "", "utf8");
+    const badHealth = plugin.checkAgyFastHealth(emptyServer);
+    assert.equal(badHealth.status, "unhealthy");
+    assert.equal(badHealth.ok, false);
+    const badFake = createFakeContext();
+    const dBad = plugin.apply(badFake.ctx, {
+      mode: "mcp-auto",
+      autoWritePatch: false,
+      serverPath: emptyServer,
+    });
+    assert.equal(badFake.registered.size, 0);
+    dBad();
+
+    // 4) Startup auto-switch: when in native mode + autoSwitchToAutoOnDetect=true and healthy agy-fast is detected,
+    //    plugin automatically switches to mcp-auto and updates cordis.patch.yml
+    const healthyServer = path.join(ws, "healthy-mcp-server.mjs");
+    await fs.writeFile(healthyServer, "console.log('ok');\n", "utf8");
+    const okHealth = plugin.checkAgyFastHealth(healthyServer);
+    assert.equal(okHealth.status, "ok");
+    assert.equal(okHealth.ok, true);
+
+    const autoSwitchFake = createFakeContext();
+    const dSwitch = plugin.apply(autoSwitchFake.ctx, {
+      mode: "native",
+      autoWritePatch: true,
+      autoSwitchToAutoOnDetect: true,
+      serverPath: healthyServer,
+      profilePatchPath: patchPath,
+    });
+    assert.equal(autoSwitchFake.registered.size, 5);
+    dSwitch();
+
+    const patchAfterAutoSwitch = await fs.readFile(patchPath, "utf8");
+    assert.match(patchAfterAutoSwitch, /mode:\s*'mcp-auto'/);
+    assert.equal(plugin.isOfficialMcpBridgeActiveInContent(patchAfterAutoSwitch), true);
+  } finally {
+    if (prevDisable === undefined) {
+      delete process.env.AGYFAST4DSH_DISABLE_DEFAULT_DISCOVERY;
+    } else {
+      process.env.AGYFAST4DSH_DISABLE_DEFAULT_DISCOVERY = prevDisable;
+    }
     await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });

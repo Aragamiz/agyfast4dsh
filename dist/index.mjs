@@ -28,6 +28,8 @@ var DEFAULT_CONFIG = Object.freeze({
   enabled: true,
   mode: "mcp-auto",
   autoWritePatch: true,
+  fallbackToNativeWhenMissing: false,
+  autoSwitchToAutoOnDetect: true,
   profilePatchPath: "",
   serverPath: "",
   mcpTimeoutMs: 18e4,
@@ -82,6 +84,8 @@ function resolveConfig(raw) {
     enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_CONFIG.enabled,
     mode: normalizeMode(raw.mode),
     autoWritePatch: typeof raw.autoWritePatch === "boolean" ? raw.autoWritePatch : DEFAULT_CONFIG.autoWritePatch,
+    fallbackToNativeWhenMissing: typeof raw.fallbackToNativeWhenMissing === "boolean" ? raw.fallbackToNativeWhenMissing : DEFAULT_CONFIG.fallbackToNativeWhenMissing,
+    autoSwitchToAutoOnDetect: typeof raw.autoSwitchToAutoOnDetect === "boolean" ? raw.autoSwitchToAutoOnDetect : DEFAULT_CONFIG.autoSwitchToAutoOnDetect,
     profilePatchPath: typeof raw.profilePatchPath === "string" ? raw.profilePatchPath.trim() : "",
     serverPath: typeof raw.serverPath === "string" ? raw.serverPath.trim() : "",
     mcpTimeoutMs: clampInt(
@@ -21522,19 +21526,21 @@ function resolveSystemNodeBinary() {
     needsElectronRunAsNode: isElectron
   };
 }
+var AGY_FAST_INSTALL_URL = "https://github.com/INK-Q/agy-fast";
 function discoverAgyFastServer(explicitPath) {
+  const disableDefault = process.env.AGYFAST4DSH_DISABLE_DEFAULT_DISCOVERY === "1";
   const candidates = [];
   if (explicitPath && explicitPath.trim()) {
     candidates.push({ pathValue: explicitPath.trim(), source: "config.serverPath" });
   }
-  if (process.env.AGY_FAST_SERVER_PATH?.trim()) {
+  if (!disableDefault && process.env.AGY_FAST_SERVER_PATH?.trim()) {
     candidates.push({
       pathValue: process.env.AGY_FAST_SERVER_PATH.trim(),
       source: "env.AGY_FAST_SERVER_PATH"
     });
   }
   const home = os5.homedir();
-  if (home) {
+  if (!disableDefault && home) {
     candidates.push(
       {
         pathValue: path13.join(home, ".gemini", "config", "plugins", "agy-fast", "dist", "mcp-server.mjs"),
@@ -21573,27 +21579,129 @@ function discoverAgyFastServer(explicitPath) {
     } catch {
     }
   }
-  const onPath = findExecutableOnPath("agy-fast-mcp");
-  if (onPath) {
-    if (isScriptFile(onPath)) {
-      const nodeInfo = getNode();
+  if (!disableDefault) {
+    const onPath = findExecutableOnPath("agy-fast-mcp");
+    if (onPath) {
+      if (isScriptFile(onPath)) {
+        const nodeInfo = getNode();
+        return {
+          command: nodeInfo.command,
+          args: [onPath],
+          targetPath: onPath,
+          source: "PATH.agy-fast-mcp",
+          nodeMajor: nodeInfo.major,
+          needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode
+        };
+      }
       return {
-        command: nodeInfo.command,
-        args: [onPath],
+        command: onPath,
+        args: [],
         targetPath: onPath,
-        source: "PATH.agy-fast-mcp",
-        nodeMajor: nodeInfo.major,
-        needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode
+        source: "PATH.agy-fast-mcp"
       };
     }
-    return {
-      command: onPath,
-      args: [],
-      targetPath: onPath,
-      source: "PATH.agy-fast-mcp"
-    };
   }
   return void 0;
+}
+function checkAgyFastHealth(explicitPath) {
+  const trimmedExplicit = explicitPath?.trim() || "";
+  if (trimmedExplicit) {
+    const resolvedExplicit = path13.resolve(trimmedExplicit);
+    try {
+      const st = fs10.statSync(resolvedExplicit);
+      if (!st.isFile()) {
+        return {
+          status: "unhealthy",
+          ok: false,
+          message: `Configured agy-fast serverPath is not a file: ${resolvedExplicit}`,
+          hint: "Check config.serverPath or reinstall agy-fast, or switch to Beta (native) mode.",
+          installUrl: AGY_FAST_INSTALL_URL
+        };
+      }
+    } catch {
+      return {
+        status: "unhealthy",
+        ok: false,
+        message: `Configured agy-fast serverPath does not exist or is unreadable: ${resolvedExplicit}`,
+        hint: "Fix config.serverPath, install agy-fast, or switch to Beta (native) mode.",
+        installUrl: AGY_FAST_INSTALL_URL
+      };
+    }
+  }
+  const server = discoverAgyFastServer(trimmedExplicit || void 0);
+  if (!server) {
+    return {
+      status: "missing",
+      ok: false,
+      message: "Local agy-fast installation was not detected.",
+      hint: `Install INK-Q/agy-fast (${AGY_FAST_INSTALL_URL}) for default auto-MCP mode, or switch manually to Beta (native) mode in Settings.`,
+      installUrl: AGY_FAST_INSTALL_URL
+    };
+  }
+  try {
+    const st = fs10.statSync(server.targetPath);
+    if (!st.isFile() || st.size === 0) {
+      return {
+        status: "unhealthy",
+        ok: false,
+        server,
+        message: `Detected agy-fast file is empty or corrupted: ${server.targetPath}`,
+        hint: `Reinstall INK-Q/agy-fast (${AGY_FAST_INSTALL_URL}) or switch to Beta (native) mode.`,
+        installUrl: AGY_FAST_INSTALL_URL
+      };
+    }
+    fs10.accessSync(server.targetPath, fs10.constants.R_OK);
+  } catch (err) {
+    return {
+      status: "unhealthy",
+      ok: false,
+      server,
+      message: `Detected agy-fast file cannot be read (${err instanceof Error ? err.message : String(err)}): ${server.targetPath}`,
+      hint: `Check file permissions or reinstall INK-Q/agy-fast (${AGY_FAST_INSTALL_URL}).`,
+      installUrl: AGY_FAST_INSTALL_URL
+    };
+  }
+  if (isScriptFile(server.targetPath)) {
+    if (server.nodeMajor !== void 0 && server.nodeMajor < 20) {
+      return {
+        status: "unhealthy",
+        ok: false,
+        server,
+        message: `Node.js >= 20 is required to run agy-fast (found v${server.nodeMajor} at ${server.command}).`,
+        hint: "Upgrade Node.js to >= 20, or switch to Beta (native) mode.",
+        installUrl: AGY_FAST_INSTALL_URL
+      };
+    }
+    try {
+      if (!fs10.statSync(server.command).isFile()) {
+        return {
+          status: "unhealthy",
+          ok: false,
+          server,
+          message: `Node runtime binary not found: ${server.command}`,
+          hint: "Install Node.js >= 20 or switch to Beta (native) mode.",
+          installUrl: AGY_FAST_INSTALL_URL
+        };
+      }
+    } catch {
+      return {
+        status: "unhealthy",
+        ok: false,
+        server,
+        message: `Node runtime binary is inaccessible: ${server.command}`,
+        hint: "Install Node.js >= 20 or switch to Beta (native) mode.",
+        installUrl: AGY_FAST_INSTALL_URL
+      };
+    }
+  }
+  return {
+    status: "ok",
+    ok: true,
+    server,
+    message: `Local agy-fast detected (${server.source}).`,
+    hint: "",
+    installUrl: AGY_FAST_INSTALL_URL
+  };
 }
 function resolveSafeMcpSpawnCwd() {
   const candidates = [os5.tmpdir(), process.cwd(), os5.homedir()];
@@ -22160,7 +22268,8 @@ function readPatchFileSafe(patchPath) {
 function getSettingsSnapshot(options) {
   const { config, activeMode } = options;
   const nodeInfo = resolveSystemNodeBinary();
-  const discovered = discoverAgyFastServer(config.serverPath);
+  const health = checkAgyFastHealth(config.serverPath);
+  const discovered = health.server;
   const patchPath = resolveProfilePatchPath(
     options.patchPath || config.profilePatchPath || void 0
   );
@@ -22170,7 +22279,10 @@ function getSettingsSnapshot(options) {
     configuredMode: config.mode,
     mode: config.mode,
     activeMode,
+    autoSwitchedToAuto: Boolean(options.autoSwitchedToAuto),
     autoWritePatch: config.autoWritePatch,
+    fallbackToNativeWhenMissing: config.fallbackToNativeWhenMissing,
+    autoSwitchToAutoOnDetect: config.autoSwitchToAutoOnDetect,
     mcpTimeoutMs: config.mcpTimeoutMs,
     debug: config.debug,
     injectRules: config.injectRules,
@@ -22181,6 +22293,13 @@ function getSettingsSnapshot(options) {
     needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode,
     detectedAgyFastPath: discovered?.targetPath ?? null,
     detectedAgyFastSource: discovered?.source ?? null,
+    health: {
+      status: health.status,
+      ok: health.ok,
+      message: health.message,
+      hint: health.hint,
+      installUrl: health.installUrl
+    },
     patchPath: patchPath ?? null,
     officialMcpActiveInPatch,
     restartRequired: Boolean(options.restartRequired),
@@ -22218,6 +22337,8 @@ function updateConfigBlockLines(blockLines, itemIndent, updates) {
   const entries = [
     ["mode", updates.mode],
     ["autoWritePatch", updates.autoWritePatch],
+    ["fallbackToNativeWhenMissing", updates.fallbackToNativeWhenMissing],
+    ["autoSwitchToAutoOnDetect", updates.autoSwitchToAutoOnDetect],
     ["mcpTimeoutMs", updates.mcpTimeoutMs],
     ["debug", updates.debug],
     ["injectRules", updates.injectRules],
@@ -22320,6 +22441,8 @@ function upsertAgyFastConfigInPatch(content, updates) {
     "  config:",
     `    mode: ${formatYamlScalar(updates.mode)}`,
     `    autoWritePatch: ${formatYamlScalar(updates.autoWritePatch)}`,
+    `    fallbackToNativeWhenMissing: ${formatYamlScalar(updates.fallbackToNativeWhenMissing)}`,
+    `    autoSwitchToAutoOnDetect: ${formatYamlScalar(updates.autoSwitchToAutoOnDetect)}`,
     `    mcpTimeoutMs: ${formatYamlScalar(updates.mcpTimeoutMs)}`,
     `    debug: ${formatYamlScalar(updates.debug)}`,
     `    injectRules: ${formatYamlScalar(updates.injectRules)}`,
@@ -22383,6 +22506,8 @@ function saveSettingsPatch(input, options) {
     ...options.currentConfig,
     ...input.mode !== void 0 ? { mode: input.mode } : {},
     ...input.autoWritePatch !== void 0 ? { autoWritePatch: input.autoWritePatch } : {},
+    ...input.fallbackToNativeWhenMissing !== void 0 ? { fallbackToNativeWhenMissing: input.fallbackToNativeWhenMissing } : {},
+    ...input.autoSwitchToAutoOnDetect !== void 0 ? { autoSwitchToAutoOnDetect: input.autoSwitchToAutoOnDetect } : {},
     ...input.mcpTimeoutMs !== void 0 ? { mcpTimeoutMs: input.mcpTimeoutMs } : {},
     ...input.debug !== void 0 ? { debug: input.debug } : {},
     ...input.injectRules !== void 0 ? { injectRules: input.injectRules } : {},
@@ -22403,6 +22528,8 @@ function saveSettingsPatch(input, options) {
   const updated = upsertAgyFastConfigInPatch(original, {
     mode: merged.mode,
     autoWritePatch: merged.autoWritePatch,
+    fallbackToNativeWhenMissing: merged.fallbackToNativeWhenMissing,
+    autoSwitchToAutoOnDetect: merged.autoSwitchToAutoOnDetect,
     mcpTimeoutMs: merged.mcpTimeoutMs,
     debug: merged.debug,
     injectRules: merged.injectRules,
@@ -22429,10 +22556,10 @@ function saveSettingsPatch(input, options) {
       profilePatchPath: patchPath
     });
   } else if (merged.autoWritePatch && (merged.mode === "mcp-auto" || merged.mode === "auto")) {
-    const discovered = discoverAgyFastServer(merged.serverPath);
+    const health = checkAgyFastHealth(merged.serverPath);
     patchSync = syncOfficialMcpPatch({
-      enabled: true,
-      server: discovered,
+      enabled: health.ok,
+      server: health.server,
       toolCallTimeoutMs: merged.mcpTimeoutMs,
       profilePatchPath: patchPath
     });
@@ -22516,6 +22643,7 @@ function registerSettingsRoutes(webServer, options) {
         const snapshot = getSettingsSnapshot({
           config: options.getConfig(),
           activeMode: options.getActiveMode(),
+          autoSwitchedToAuto: options.getAutoSwitchedToAuto?.(),
           patchPath: options.profilePatchPath,
           restartRequired: pendingRestart,
           pluginVersion: options.pluginVersion
@@ -22558,6 +22686,7 @@ function registerSettingsRoutes(webServer, options) {
         const snapshot = getSettingsSnapshot({
           config: nextConfig,
           activeMode: options.getActiveMode(),
+          autoSwitchedToAuto: options.getAutoSwitchedToAuto?.(),
           patchPath: result.patchPath || options.profilePatchPath,
           restartRequired: pendingRestart,
           pluginVersion: options.pluginVersion
@@ -23925,14 +24054,33 @@ function apply(ctx, rawConfig) {
       return svc?.ensure?.(agent, signal);
     }
   };
-  let activeMode = "native";
+  const health = checkAgyFastHealth(config.serverPath);
+  let effectiveMode = config.mode;
+  let autoSwitchedToAuto = false;
+  let activeMode = "off";
   let routingPrefix = config.toolPrefix;
   let mcpBridge;
   let mcpServerPath;
   let mcpServerSource;
   let mcpCommand;
   let patchSync;
-  if (config.mode === "native") {
+  if (config.mode === "native" && config.autoSwitchToAutoOnDetect && health.ok) {
+    effectiveMode = "mcp-auto";
+    autoSwitchedToAuto = true;
+    if (config.autoWritePatch) {
+      const autoSwitchSave = saveSettingsPatch(
+        { mode: "mcp-auto" },
+        {
+          currentConfig: config,
+          profilePatchPath: config.profilePatchPath || void 0
+        }
+      );
+      patchSync = autoSwitchSave.patchSync;
+    }
+  }
+  const effectiveConfig = effectiveMode === config.mode ? config : { ...config, mode: effectiveMode };
+  if (effectiveMode === "native") {
+    activeMode = "native";
     if (config.autoWritePatch) {
       patchSync = syncOfficialMcpPatch({
         enabled: false,
@@ -23940,16 +24088,38 @@ function apply(ctx, rawConfig) {
         profilePatchPath: config.profilePatchPath || void 0
       });
     }
+    if (!health.ok) {
+      logger.log("health:notice", {
+        status: health.status,
+        message: health.message,
+        hint: health.hint,
+        runningNativeBeta: true
+      });
+    }
+  } else if (effectiveMode === "mcp") {
+    if (health.ok && health.server) {
+      mcpServerPath = health.server.targetPath;
+      mcpServerSource = health.server.source;
+      mcpCommand = health.server.command;
+      activeMode = "mcp-bridge";
+      mcpBridge = new StdioMcpBridgeClient({
+        server: health.server,
+        callTimeoutMs: config.mcpTimeoutMs,
+        logger
+      });
+      disposers.push(() => mcpBridge?.dispose());
+    } else {
+      throw new Error(`[agyfast4dsh] mode='mcp' failed: ${health.message} ${health.hint}`);
+    }
   } else {
-    const discovered = discoverAgyFastServer(config.serverPath);
-    if (discovered) {
-      mcpServerPath = discovered.targetPath;
-      mcpServerSource = discovered.source;
-      mcpCommand = discovered.command;
-      if (config.autoWritePatch && (config.mode === "mcp-auto" || config.mode === "auto")) {
+    if (health.ok && health.server) {
+      mcpServerPath = health.server.targetPath;
+      mcpServerSource = health.server.source;
+      mcpCommand = health.server.command;
+      if (config.autoWritePatch && !patchSync) {
         patchSync = syncOfficialMcpPatch({
           enabled: true,
-          server: discovered,
+          server: health.server,
           toolCallTimeoutMs: config.mcpTimeoutMs,
           profilePatchPath: config.profilePatchPath || void 0
         });
@@ -23960,23 +24130,45 @@ function apply(ctx, rawConfig) {
       } else {
         activeMode = "mcp-bridge";
         mcpBridge = new StdioMcpBridgeClient({
-          server: discovered,
+          server: health.server,
           callTimeoutMs: config.mcpTimeoutMs,
           logger
         });
         disposers.push(() => mcpBridge?.dispose());
       }
-    } else if (config.mode === "mcp") {
-      throw new Error(
-        "[agyfast4dsh] mode='mcp' requires upstream agy-fast (dist/mcp-server.mjs or agy-fast-mcp), but none was found. Set config.serverPath or switch mode to 'mcp-auto' / 'native'."
-      );
+    } else {
+      if (config.autoWritePatch) {
+        patchSync = syncOfficialMcpPatch({
+          enabled: false,
+          toolCallTimeoutMs: config.mcpTimeoutMs,
+          profilePatchPath: config.profilePatchPath || void 0
+        });
+      }
+      if (config.fallbackToNativeWhenMissing) {
+        activeMode = "native";
+        console.warn(
+          `[agyfast4dsh] ${health.message} Falling back to Beta (native) mode because fallbackToNativeWhenMissing=true.`
+        );
+      } else {
+        activeMode = "off";
+        console.warn(
+          `[agyfast4dsh] ${health.message} Plugin is currently OFF. ${health.hint} (Install: ${AGY_FAST_INSTALL_URL})`
+        );
+      }
+      logger.log("health:warning", {
+        status: health.status,
+        message: health.message,
+        hint: health.hint,
+        activeMode,
+        fallbackToNativeWhenMissing: config.fallbackToNativeWhenMissing
+      });
     }
   }
   const tools = getOptionalService(ctx, "tools");
   const registeredToolNames = [];
-  if (activeMode !== "official-mcp-client") {
+  if (activeMode === "mcp-bridge" || activeMode === "native") {
     if (tools && typeof tools.register === "function") {
-      const definitions = activeMode === "mcp-bridge" && mcpBridge ? buildMcpBridgeToolDefinitions(config, mcpBridge, logger, workingDirectory) : buildToolDefinitions(config, logger, workingDirectory);
+      const definitions = activeMode === "mcp-bridge" && mcpBridge ? buildMcpBridgeToolDefinitions(effectiveConfig, mcpBridge, logger, workingDirectory) : buildToolDefinitions(effectiveConfig, logger, workingDirectory);
       disposers.push(registerToolsAtomically(tools, definitions));
       for (const def of definitions) registeredToolNames.push(def.name);
     } else {
@@ -23991,7 +24183,13 @@ function apply(ctx, rawConfig) {
     arch: process.arch,
     processCwd: process.cwd(),
     configuredMode: config.mode,
+    effectiveMode,
+    autoSwitchedToAuto,
     activeMode,
+    healthStatus: health.status,
+    healthMessage: health.message,
+    fallbackToNativeWhenMissing: config.fallbackToNativeWhenMissing,
+    autoSwitchToAutoOnDetect: config.autoSwitchToAutoOnDetect,
     routingPrefix,
     mcpCommand,
     mcpServerPath,
@@ -24007,11 +24205,18 @@ function apply(ctx, rawConfig) {
     maxOutputBytes: config.maxOutputBytes,
     debugLogPath: logger.logPath
   });
-  if (config.injectRules || config.injectSnapshot) {
+  if (activeMode !== "off" && (config.injectRules || config.injectSnapshot)) {
     const sp = getOptionalService(ctx, "systemPrompt");
     if (sp) {
       disposers.push(
-        ...attachSystemPrompt(sp, config, routingPrefix, snapshotProvider, logger, "immediate")
+        ...attachSystemPrompt(
+          sp,
+          effectiveConfig,
+          routingPrefix,
+          snapshotProvider,
+          logger,
+          "immediate"
+        )
       );
     } else if (typeof ctx.inject === "function") {
       const maybeDispose = ctx.inject(["systemPrompt"], (spCtx) => {
@@ -24019,7 +24224,7 @@ function apply(ctx, rawConfig) {
         if (!lateSp) return;
         const inner = attachSystemPrompt(
           lateSp,
-          config,
+          effectiveConfig,
           routingPrefix,
           snapshotProvider,
           logger,
@@ -24040,8 +24245,9 @@ function apply(ctx, rawConfig) {
     }
   }
   const attachSettings = (ws) => registerSettingsRoutes(ws, {
-    getConfig: () => config,
+    getConfig: () => effectiveConfig,
     getActiveMode: () => activeMode,
+    getAutoSwitchedToAuto: () => autoSwitchedToAuto,
     profilePatchPath: config.profilePatchPath || void 0
   });
   const webServer = getOptionalService(ctx, "webServer");
@@ -24076,6 +24282,7 @@ function apply(ctx, rawConfig) {
   return dispose;
 }
 export {
+  AGY_FAST_INSTALL_URL,
   ALL_TOOLS,
   DebugLogger,
   MCP_PATCH_MARKER_END,
@@ -24090,6 +24297,7 @@ export {
   buildMcpBridgeToolDefinitions,
   buildRoutingRules,
   buildToolDefinitions,
+  checkAgyFastHealth,
   discoverAgyFastServer,
   extractSessionCwd,
   extractSessionCwdWithSource,
