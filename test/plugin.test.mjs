@@ -738,9 +738,11 @@ test("C1/C4: apply_edits abort before write, apply_edits(verify) in-flight abort
     const readSlices = fake.registered.get("read_slices");
     const quickOutline = fake.registered.get("quick_outline");
 
-    // C4: PLUGIN_VERSION is defined in src/mcp-bridge.ts and bundled into dist/index.mjs (no hardcoded 0.1.0)
+    // C4: PLUGIN_VERSION matches package.json version and is bundled into dist/index.mjs (no hardcoded 0.1.0)
+    const pkgJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
     const mcpBridgeSrc = await fs.readFile(path.join(rootDir, "src", "mcp-bridge.ts"), "utf8");
-    assert.match(mcpBridgeSrc, /export const PLUGIN_VERSION = "0\.1\.0-beta\.2";/);
+    assert.equal(plugin.PLUGIN_VERSION, pkgJson.version);
+    assert.ok(mcpBridgeSrc.includes(`export const PLUGIN_VERSION = "${pkgJson.version}";`));
     assert.match(mcpBridgeSrc, /clientInfo:\s*\{\s*name:\s*"agyfast4dsh",\s*version:\s*PLUGIN_VERSION\s*\}/);
 
     // C1: pre-aborted apply_edits must NOT write to disk

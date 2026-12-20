@@ -5,15 +5,23 @@ All notable changes to `agyfast4dsh` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-beta.3] - 2026-12-20
+
+### Added
+- **Startup Health Check, Default-OFF Guard & Mode Switches**:
+  - Checks local `agy-fast` installation and Node `>= 20` health on every startup (`checkAgyFastHealth`).
+  - Defaults to `activeMode: "off"` with clear installation/repair prompts when `agy-fast` is missing or unhealthy, while allowing manual one-click switching to Beta (`native`).
+  - Added configurable toggles (also exposed in Settings UI): `fallbackToNativeWhenMissing` (default `false`) and `autoSwitchToAutoOnDetect` (default `true`, automatically switches from `native` to `mcp-auto` once healthy `agy-fast` is detected).
+  - Added GitHub repository and issue-reporting links in the Settings UI footer (`https://github.com/Aragamiz/agyfast4dsh` / `/issues`).
+
+### Changed
+- **README & Version Alignment**: Aligned `package.json`, `PLUGIN_VERSION`, client UI fallback version, `README.md`, and `docs/README.en.md` to `0.1.0-beta.3`, removing stale auto-fallback descriptions and outdated bundle size notes.
+
 ## [0.1.0-beta.2] - 2026-12-20
 
 ### Added
 - **Official `dsh-mcp-client` Auto-Configuration (`mcp-auto` default mode)**: Automatically manages the `agyfast-mcp-bridge` entry in DSH `cordis.patch.yml` (with `.bak-agyfast4dsh` backup), delegates tool ownership to `dsh-mcp-client` after restart, and enforces mutual exclusion when switching back to `native` mode.
-- **Startup Health Check, Default-OFF Guard & Mode Switches**:
-  - Checks local `agy-fast` installation and Node `>= 20` health on every startup (`checkAgyFastHealth`).
-  - Defaults to `activeMode: "off"` with clear installation/repair prompts when `agy-fast` is missing or unhealthy, while allowing manual switching to Beta (`native`).
-  - Added configurable toggles (also exposed in Settings UI): `fallbackToNativeWhenMissing` (default `false`) and `autoSwitchToAutoOnDetect` (default `true`, automatically switches from `native` to `mcp-auto` once healthy `agy-fast` is detected).
-- **DSH Client Settings UI (`./client`)**: Added zero-dependency `src/client.ts` (`dist/client.mjs`) and loopback-guarded `/agyfast4dsh/settings` backend (`src/settings-bridge.ts`) with health alert banners and one-click switch to Beta.
+- **DSH Client Settings UI (`./client`)**: Added zero-dependency `src/client.ts` (`dist/client.mjs`) and loopback-guarded `/agyfast4dsh/settings` backend (`src/settings-bridge.ts`).
 - **Dynamic Working Directory & Cancellation (`F1`–`F3`)**:
   - `F1`: Host-level error throwing in `wrapExecution` for `dsh-tools` error classification.
   - `F2`: Dynamic `workingDirectory.ensure()` integration with explicit absolute `cwd` bypass.

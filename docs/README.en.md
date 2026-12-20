@@ -9,7 +9,7 @@
 `batch_search` · `apply_edits` · `quick_outline` · `read_slices` · `run_checks` · Cached sync workspace snapshots · DSH Settings UI
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.1.0--beta.2-f59e0b?style=flat-square" alt="Version 0.1.0-beta.2" />
+  <img src="https://img.shields.io/badge/Version-0.1.0--beta.3-f59e0b?style=flat-square" alt="Version 0.1.0-beta.3" />
   <img src="https://img.shields.io/badge/Status-Beta%20%7C%20Active%20Updates-ea580c?style=flat-square" alt="Status: Beta Active Updates" />
   <img src="https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.x-3186ff?style=flat-square" alt="DSH Compatibility" />
   <img src="https://img.shields.io/badge/Node-%3E%3D20.0.0-1e293b?style=flat-square" alt="Node >= 20" />
@@ -21,7 +21,7 @@
 </div>
 
 > [!NOTE]
-> **`v0.1.0-beta.2` Dual-Mode Architecture & Safety**
+> **`v0.1.0-beta.3` Dual-Mode Architecture & Safety**
 >
 > - **Default mode (`mode: "mcp-auto"`, recommended)**: Checks system Node (`>=20`) and local [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) health on every startup.
 >   - **Healthy install detected**: Auto-configures `@deepseek-ai/dsh-mcp-client` in `cordis.patch.yml` (after restart, official MCP hosts `mcp__agyfast__*` with zero duplicate tools). If currently in `native` mode with `autoSwitchToAutoOnDetect: true` (default), automatically switches back to `mcp-auto`.
@@ -47,7 +47,7 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
 ## Highlights
 
 - **Auto-configured official MCP client**: Finds system Node (`>=20`) + local `agy-fast`, configures `toolCallTimeoutMs: 180000`, `AGY_FAST_CACHE_DIR`, and a non-UNC local `cwd` automatically.
-- **Built-in DSH Settings UI**: Zero-dependency `dist/client.mjs` (22.8 KB) reusing host React and `--dsw-alias-*` theme tokens, backed by loopback-checked `/agyfast4dsh/settings`.
+- **Built-in DSH Settings UI**: Zero-dependency `dist/client.mjs` reusing host React and `--dsw-alias-*` theme tokens, backed by loopback-checked `/agyfast4dsh/settings`.
 - **Zero runtime dependencies**: Bundled `dist/index.mjs` + `dist/client.mjs` with no native build scripts (`ERR_PNPM_IGNORED_BUILDS`-free).
 - **No `~/.gemini/` writes**: All spills and debug logs live under `$DSH_HOME/cache/agyfast4dsh/`.
 - **Optional `systemPrompt` integration**: Prefix-aware routing rules (`mcp__agyfast__*` or bare names) and a **synchronous cached** workspace snapshot (`agyfast4dsh:workspace-snapshot`).

@@ -128,6 +128,8 @@ const SETTINGS_NAV_ICON_SLOT = "settings.section.icon";
 const SETTINGS_ENTRY_ID = "agyfast4dsh-settings";
 const SETTINGS_ORDER = 68;
 const STYLE_TAG_ID = "agyfast4dsh/settings.css";
+const REPO_URL = "https://github.com/Aragamiz/agyfast4dsh";
+const ISSUES_URL = "https://github.com/Aragamiz/agyfast4dsh/issues";
 
 const CSS = [
   ".agf-set{display:flex;flex-direction:column;gap:16px;max-width:720px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px}",
@@ -151,7 +153,7 @@ const CSS = [
   ".agf-input--num{width:140px;min-width:120px;font-family:ui-monospace,Consolas,monospace}",
   ".agf-switch{width:16px;height:16px;cursor:pointer;accent-color:var(--dsw-alias-brand-primary)}",
   ".agf-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:4px}",
-  ".agf-btn{height:34px;padding:0 16px;border-radius:8px;border:none;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;background:var(--dsw-alias-brand-primary);color:#fff}",
+  ".agf-btn{height:34px;padding:0 16px;border-radius:8px;border:none;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-bg-base,#111))}",
   ".agf-btn:hover{opacity:.92}",
   ".agf-btn:disabled{opacity:.5;cursor:default}",
   ".agf-btn--ghost{background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l2)}",
@@ -166,7 +168,9 @@ const CSS = [
   ".agf-alert__title{margin:0;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}",
   ".agf-alert__body{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:break-word}",
   ".agf-alert__actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:2px}",
-  ".agf-link{font-size:12px;color:var(--dsw-alias-brand-primary);text-decoration:underline}",
+  ".agf-link{font-size:12px;color:var(--dsw-alias-link,var(--dsw-alias-brand-primary));text-decoration:underline}",
+  ".agf-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l2);font-size:12px;color:var(--dsw-alias-label-tertiary)}",
+  ".agf-footer__links{display:flex;align-items:center;gap:14px;flex-wrap:wrap}",
 ].join("");
 
 const ZH = {
@@ -215,6 +219,9 @@ const ZH = {
   installLink: "前往安装 INK-Q/agy-fast",
   switchToBetaBtn: "手动切换为 Beta 模式",
   autoSwitchedBanner: "本次启动已检测到正常的本地 agy-fast，已自动切换为默认 mcp-auto 模式。",
+  repoHint: "遇到问题或建议？欢迎前往项目仓库提交 Issue：",
+  repoLink: "GitHub 仓库 (Aragamiz/agyfast4dsh)",
+  issuesLink: "反馈问题 / 提交 Issue",
 };
 
 const EN = {
@@ -263,6 +270,9 @@ const EN = {
   installLink: "Install INK-Q/agy-fast",
   switchToBetaBtn: "Switch manually to Beta mode",
   autoSwitchedBanner: "Detected healthy local agy-fast on startup and automatically switched to mcp-auto.",
+  repoHint: "Found a bug or have feedback? Open an issue on GitHub:",
+  repoLink: "GitHub Repo (Aragamiz/agyfast4dsh)",
+  issuesLink: "Report an Issue",
 };
 
 type Dict = typeof ZH;
@@ -483,7 +493,7 @@ if (g.__ModuleLoader__ && typeof g.__ModuleLoader__.load === "function") {
             { className: "agf-set__head" },
             h("h2", { className: "agf-set__title" }, t.title),
             snapshot
-              ? h("span", { className: "agf-set__ver" }, `v${snapshot.pluginVersion || "0.1.0-beta.2"}`)
+              ? h("span", { className: "agf-set__ver" }, `v${snapshot.pluginVersion || "0.1.0-beta.3"}`)
               : null,
           ),
           snapshot?.autoSwitchedToAuto
@@ -770,6 +780,25 @@ if (g.__ModuleLoader__ && typeof g.__ModuleLoader__.load === "function") {
             ),
             notice ? h("span", { className: "agf-msg agf-msg--warn" }, notice) : null,
             error ? h("span", { className: "agf-msg agf-msg--err" }, error) : null,
+          ),
+          h(
+            "div",
+            { className: "agf-footer" },
+            h("span", null, t.repoHint),
+            h(
+              "div",
+              { className: "agf-footer__links" },
+              h(
+                "a",
+                { className: "agf-link", href: REPO_URL, target: "_blank", rel: "noreferrer" },
+                t.repoLink,
+              ),
+              h(
+                "a",
+                { className: "agf-link", href: ISSUES_URL, target: "_blank", rel: "noreferrer" },
+                t.issuesLink,
+              ),
+            ),
           ),
         );
       }

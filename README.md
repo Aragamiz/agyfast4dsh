@@ -9,7 +9,7 @@
 批量搜索 (`batch_search`) · 原子多文件编辑 (`apply_edits`) · 符号大纲与骨架 (`quick_outline`) · 按需片段读取 (`read_slices`) · 并发命令检查 (`run_checks`) · 同步缓存工作区快照 · DSH 客户端设置 UI
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.1.0--beta.2-f59e0b?style=flat-square" alt="Version 0.1.0-beta.2" />
+  <img src="https://img.shields.io/badge/Version-0.1.0--beta.3-f59e0b?style=flat-square" alt="Version 0.1.0-beta.3" />
   <img src="https://img.shields.io/badge/Status-Beta%20%7C%20Active%20Updates-ea580c?style=flat-square" alt="Status: Beta Active Updates" />
   <img src="https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.x-3186ff?style=flat-square" alt="DSH Compatibility" />
   <img src="https://img.shields.io/badge/Node-%3E%3D20.0.0-1e293b?style=flat-square" alt="Node >= 20" />
@@ -21,7 +21,7 @@
 </div>
 
 > [!NOTE]
-> **当前版本（`v0.1.0-beta.2`）核心架构与安全边界**
+> **当前版本（`v0.1.0-beta.3`）核心架构与安全边界**
 >
 > - **默认模式（`mode: "mcp-auto"`，推荐）**：每次启动自动检查本机系统 Node（`>=20`）与已安装的 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)（`dist/mcp-server.mjs` / `agy-fast-mcp`）是否完整可用。
 >   - **已安装且正常**：自动向当前 profile 的 `cordis.patch.yml` 写入带标记块的 `@deepseek-ai/dsh-mcp-client` 配置（重启 DSH 后由官方 MCP 客户端托管 `mcp__agyfast__*`，本插件仅提供路由提示词与同步快照）；若此前处于 `native` 模式且开启了 `autoSwitchToAutoOnDetect`（默认开），也会在启动时自动切回 `mcp-auto`。
@@ -42,14 +42,14 @@
 | :---: | :---: | :---: | :---: |
 | **-33.7%**<br><sub>`≥150k` 长上下文 `-38.2%` · 子代理 `-58.8%`</sub> | **-31.5%**<br><sub>`≥150k` 长上下文 `-36.5%` · 子代理 `-54.0%`</sub> | **-39.7%**<br><sub>未命中缓存新增输入 `-53.7%`</sub> | **0**<br><sub>`≤8.8 KB` 硬上限 · 零客户端补丁</sub> |
 
-> `agyfast4dsh` 默认直接自动桥接你本机安装的 `agy-fast`（复用 DSH 官方 `@deepseek-ai/dsh-mcp-client`，零源码同步负担）；在未安装 `agy-fast` 的机器上则无缝回退至内置原生引擎。
+> `agyfast4dsh` 默认直接自动桥接你本机安装的 `agy-fast`（复用 DSH 官方 `@deepseek-ai/dsh-mcp-client`，零源码同步负担）；在未安装或检测异常时默认保持 `off` 并提示安装，也可在设置页一键切换为内置原生 Beta 引擎（或开启 `fallbackToNativeWhenMissing: true` 自动启用）。
 
 ---
 
 ## 核心亮点
 
 - **自动配置官方 MCP 客户端（默认）**：自动发现本机系统 Node（`>=20`）与 `agy-fast`，自动注入 `toolCallTimeoutMs: 180000`、`AGY_FAST_CACHE_DIR` 与本地非 UNC 启动目录，杜绝 Electron 宿主套娃启动与 60 秒早断问题。
-- **内置 DSH 客户端设置 UI**：`dist/client.mjs`（22.8 KB）零外部依赖复用宿主 React 与 `--dsw-alias-*` 主题变量，通过 loopback 同源保护的 `/agyfast4dsh/settings` 原子读写 `cordis.patch.yml`。
+- **内置 DSH 客户端设置 UI**：`dist/client.mjs` 零外部依赖复用宿主 React 与 `--dsw-alias-*` 主题变量，通过 loopback 同源保护的 `/agyfast4dsh/settings` 原子读写 `cordis.patch.yml`。
 - **零运行时依赖与零构建脚本**：单文件宿主产物 `dist/index.mjs` + 前端产物 `dist/client.mjs`，无需 `node-pty` 等原生编译依赖，不会触发 pnpm 11 的 `ERR_PNPM_IGNORED_BUILDS`。
 - **不污染 `~/.gemini/`**：`native` 模式完全脱离 Antigravity 运行；`mcp-auto` 模式仅只读探测本机上游 `agy-fast` 路径，所有溢出缓存与调试日志统一收敛写入 `$DSH_HOME/cache/agyfast4dsh/`。
 - **可选 `systemPrompt` 集成**：自动注入匹配当前工具名前缀（`mcp__agyfast__*` 或裸名）的精简路由规则（`agyfast4dsh:routing`）与**同步缓存**工作区快照（`agyfast4dsh:workspace-snapshot`，冷扫异步后台刷新，绝不阻塞或触发 `text.indexOf is not a function`）。
@@ -91,10 +91,14 @@
 ```
 在 `node_modules` 建立指向该目录的符号链接（或执行 `pnpm install`），重启 DeepSeek Harness 即可生效。
 - 若本机已安装 `agy-fast`：首次启动会自动写入官方 MCP 标记块到 `cordis.patch.yml`，再次重启后由官方 `@deepseek-ai/dsh-mcp-client` 托管；
-- 若本机未安装 `agy-fast`：自动无缝运行内置 Native Beta 引擎，无需额外安装。
+- 若本机未安装 `agy-fast` 或检测异常：默认保持停用（`off`）并在日志与「设置 → `agyfast4dsh`」面板中提示安装；可按需一键切换为内置 Native Beta 模式（`mode: "native"`）或开启 `fallbackToNativeWhenMissing: true`。
 
-### 方式二：公开仓库 / npm 后通过 DSH CLI 安装
-仓库转为公开后，可通过 `dsh plugin add` 安装（已符合 `awesome-dsh-plugin` `dsh.bundle` 规范）。
+### 方式二：通过 GitHub / DSH 插件市场安装
+本仓库已公开并提交至 [`awesome-dsh-plugin`](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)（已符合 `dsh.bundle` 与 `dsh.client` 规范），可直接通过 GitHub URL 安装：
+
+```bash
+dsh plugin add github:Aragamiz/agyfast4dsh
+```
 
 ---
 

@@ -12,6 +12,8 @@
   var SETTINGS_ENTRY_ID = "agyfast4dsh-settings";
   var SETTINGS_ORDER = 68;
   var STYLE_TAG_ID = "agyfast4dsh/settings.css";
+  var REPO_URL = "https://github.com/Aragamiz/agyfast4dsh";
+  var ISSUES_URL = "https://github.com/Aragamiz/agyfast4dsh/issues";
   var CSS = [
     ".agf-set{display:flex;flex-direction:column;gap:16px;max-width:720px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px}",
     ".agf-set__head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-bottom:1px solid var(--dsw-alias-border-l2);padding-bottom:12px}",
@@ -34,7 +36,7 @@
     ".agf-input--num{width:140px;min-width:120px;font-family:ui-monospace,Consolas,monospace}",
     ".agf-switch{width:16px;height:16px;cursor:pointer;accent-color:var(--dsw-alias-brand-primary)}",
     ".agf-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:4px}",
-    ".agf-btn{height:34px;padding:0 16px;border-radius:8px;border:none;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;background:var(--dsw-alias-brand-primary);color:#fff}",
+    ".agf-btn{height:34px;padding:0 16px;border-radius:8px;border:none;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-bg-base,#111))}",
     ".agf-btn:hover{opacity:.92}",
     ".agf-btn:disabled{opacity:.5;cursor:default}",
     ".agf-btn--ghost{background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l2)}",
@@ -49,7 +51,9 @@
     ".agf-alert__title{margin:0;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}",
     ".agf-alert__body{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:break-word}",
     ".agf-alert__actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:2px}",
-    ".agf-link{font-size:12px;color:var(--dsw-alias-brand-primary);text-decoration:underline}"
+    ".agf-link{font-size:12px;color:var(--dsw-alias-link,var(--dsw-alias-brand-primary));text-decoration:underline}",
+    ".agf-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l2);font-size:12px;color:var(--dsw-alias-label-tertiary)}",
+    ".agf-footer__links{display:flex;align-items:center;gap:14px;flex-wrap:wrap}"
   ].join("");
   var ZH = {
     nav: "agy-fast",
@@ -96,7 +100,10 @@
     unhealthyTitle: "\u672C\u5730 agy-fast \u68C0\u6D4B\u5F02\u5E38",
     installLink: "\u524D\u5F80\u5B89\u88C5 INK-Q/agy-fast",
     switchToBetaBtn: "\u624B\u52A8\u5207\u6362\u4E3A Beta \u6A21\u5F0F",
-    autoSwitchedBanner: "\u672C\u6B21\u542F\u52A8\u5DF2\u68C0\u6D4B\u5230\u6B63\u5E38\u7684\u672C\u5730 agy-fast\uFF0C\u5DF2\u81EA\u52A8\u5207\u6362\u4E3A\u9ED8\u8BA4 mcp-auto \u6A21\u5F0F\u3002"
+    autoSwitchedBanner: "\u672C\u6B21\u542F\u52A8\u5DF2\u68C0\u6D4B\u5230\u6B63\u5E38\u7684\u672C\u5730 agy-fast\uFF0C\u5DF2\u81EA\u52A8\u5207\u6362\u4E3A\u9ED8\u8BA4 mcp-auto \u6A21\u5F0F\u3002",
+    repoHint: "\u9047\u5230\u95EE\u9898\u6216\u5EFA\u8BAE\uFF1F\u6B22\u8FCE\u524D\u5F80\u9879\u76EE\u4ED3\u5E93\u63D0\u4EA4 Issue\uFF1A",
+    repoLink: "GitHub \u4ED3\u5E93 (Aragamiz/agyfast4dsh)",
+    issuesLink: "\u53CD\u9988\u95EE\u9898 / \u63D0\u4EA4 Issue"
   };
   var EN = {
     nav: "agy-fast",
@@ -143,7 +150,10 @@
     unhealthyTitle: "Local agy-fast health check failed",
     installLink: "Install INK-Q/agy-fast",
     switchToBetaBtn: "Switch manually to Beta mode",
-    autoSwitchedBanner: "Detected healthy local agy-fast on startup and automatically switched to mcp-auto."
+    autoSwitchedBanner: "Detected healthy local agy-fast on startup and automatically switched to mcp-auto.",
+    repoHint: "Found a bug or have feedback? Open an issue on GitHub:",
+    repoLink: "GitHub Repo (Aragamiz/agyfast4dsh)",
+    issuesLink: "Report an Issue"
   };
   function isZhLanguage(ctx) {
     try {
@@ -327,7 +337,7 @@
               "div",
               { className: "agf-set__head" },
               h("h2", { className: "agf-set__title" }, t.title),
-              snapshot ? h("span", { className: "agf-set__ver" }, `v${snapshot.pluginVersion || "0.1.0-beta.2"}`) : null
+              snapshot ? h("span", { className: "agf-set__ver" }, `v${snapshot.pluginVersion || "0.1.0-beta.3"}`) : null
             ),
             snapshot?.autoSwitchedToAuto ? h(
               "div",
@@ -595,6 +605,25 @@
               ),
               notice ? h("span", { className: "agf-msg agf-msg--warn" }, notice) : null,
               error ? h("span", { className: "agf-msg agf-msg--err" }, error) : null
+            ),
+            h(
+              "div",
+              { className: "agf-footer" },
+              h("span", null, t.repoHint),
+              h(
+                "div",
+                { className: "agf-footer__links" },
+                h(
+                  "a",
+                  { className: "agf-link", href: REPO_URL, target: "_blank", rel: "noreferrer" },
+                  t.repoLink
+                ),
+                h(
+                  "a",
+                  { className: "agf-link", href: ISSUES_URL, target: "_blank", rel: "noreferrer" },
+                  t.issuesLink
+                )
+              )
             )
           );
         }

@@ -1,6 +1,6 @@
 {
   "name": "agyfast4dsh",
-  "version": "0.1.0-beta.2",
+  "version": "0.1.0-beta.3",
   "description": "DeepSeek Harness (dsh) plugin for agy-fast: auto-configured official dsh-mcp-client bridge + zero-dep native Beta engine, cached workspace snapshots, and client Settings UI.",
   "type": "module",
   "author": "Aragamiz",

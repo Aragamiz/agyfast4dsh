@@ -21454,7 +21454,7 @@ function registerToolsAtomically(tools, definitions) {
 }
 
 // src/mcp-bridge.ts
-var PLUGIN_VERSION = "0.1.0-beta.2";
+var PLUGIN_VERSION = "0.1.0-beta.3";
 function isScriptFile(filePath) {
   const lower = filePath.toLowerCase();
   return lower.endsWith(".mjs") || lower.endsWith(".js") || lower.endsWith(".cjs");
