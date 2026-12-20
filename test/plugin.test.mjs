@@ -690,3 +690,176 @@ test("MCP Bridge mode: auto-discovery, AGY_FAST_CACHE_DIR, error throwing, and f
 
   await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
+
+test("C1/C4: apply_edits abort before write, apply_edits(verify) in-flight abort, batch_search abort, and PLUGIN_VERSION", async () => {
+  const ws = await makeTempWorkspace();
+  const fake = createFakeContext();
+  const dispose = plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false });
+  const execCtx = { agent: { session: { header: { cwd: ws } } } };
+
+  try {
+    const applyEdits = fake.registered.get("apply_edits");
+    const batchSearch = fake.registered.get("batch_search");
+    const readSlices = fake.registered.get("read_slices");
+    const quickOutline = fake.registered.get("quick_outline");
+
+    // C4: PLUGIN_VERSION is defined in src/mcp-bridge.ts and bundled into dist/index.mjs (no hardcoded 0.1.0)
+    const mcpBridgeSrc = await fs.readFile(path.join(rootDir, "src", "mcp-bridge.ts"), "utf8");
+    assert.match(mcpBridgeSrc, /export const PLUGIN_VERSION = "0\.1\.0-beta\.2";/);
+    assert.match(mcpBridgeSrc, /clientInfo:\s*\{\s*name:\s*"agyfast4dsh",\s*version:\s*PLUGIN_VERSION\s*\}/);
+
+    // C1: pre-aborted apply_edits must NOT write to disk
+    const acPre = new AbortController();
+    acPre.abort();
+    const untouchedTarget = path.join(ws, "src", "aborted-create.txt");
+    await assert.rejects(
+      () =>
+        applyEdits.execute(
+          {
+            edits: [{ path: "src/aborted-create.txt", create: "should not be written\n" }],
+          },
+          { ...execCtx, signal: acPre.signal },
+        ),
+      /aborted/i,
+    );
+    await assert.rejects(() => fs.stat(untouchedTarget), /ENOENT/);
+
+    // C1: pre-aborted read_slices & quick_outline must reject cleanly
+    await assert.rejects(
+      () => readSlices.execute({ lineRanges: ["src/app.ts:1-2"] }, { ...execCtx, signal: acPre.signal }),
+      /aborted/i,
+    );
+    await assert.rejects(
+      () => quickOutline.execute({ paths: ["src/math.ts"] }, { ...execCtx, signal: acPre.signal }),
+      /aborted/i,
+    );
+
+    // apply_edits(verify) in-flight cancellation terminates promptly
+    const acVerify = new AbortController();
+    setTimeout(() => acVerify.abort(), 120);
+    const tVerify0 = Date.now();
+    await assert.rejects(
+      () =>
+        applyEdits.execute(
+          {
+            edits: [{ path: "src/verify-cancel.txt", create: "created before verify\n" }],
+            verify: 'node -e "setTimeout(() => {}, 10000)"',
+          },
+          { ...execCtx, signal: acVerify.signal },
+        ),
+      /aborted/i,
+    );
+    assert.ok(Date.now() - tVerify0 < 5000, "Abort did not cancel in-flight apply_edits(verify) promptly");
+
+    // batch_search in-flight cancellation (via delayed workingDirectory.ensure)
+    const fakeDelayed = createFakeContext();
+    fakeDelayed.ctx.workingDirectory = {
+      async ensure(_agent, signal) {
+        await new Promise((resolve) => {
+          const t = setTimeout(resolve, 250);
+          signal?.addEventListener("abort", () => {
+            clearTimeout(t);
+            resolve();
+          }, { once: true });
+        });
+        return ws;
+      },
+    };
+    const origGet = fakeDelayed.ctx.get.bind(fakeDelayed.ctx);
+    fakeDelayed.ctx.get = (name) =>
+      name === "workingDirectory" ? fakeDelayed.ctx.workingDirectory : origGet(name);
+    const disposeDelayed = plugin.apply(fakeDelayed.ctx, { mode: "native", autoWritePatch: false });
+    try {
+      const delayedSearch = fakeDelayed.registered.get("batch_search");
+      const acSearch = new AbortController();
+      setTimeout(() => acSearch.abort(), 40);
+      const tSearch0 = Date.now();
+      await assert.rejects(
+        () =>
+          delayedSearch.execute(
+            { queries: [{ type: "glob", pattern: "src/*" }] },
+            { ...execCtx, signal: acSearch.signal },
+          ),
+        /aborted/i,
+      );
+      assert.ok(Date.now() - tSearch0 < 5000, "Abort did not cancel batch_search promptly");
+    } finally {
+      disposeDelayed();
+    }
+  } finally {
+    dispose();
+    await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test("client UI settings bridge: snapshot, patch persistence, loopback guard, and client bundle", async () => {
+  const ws = await makeTempWorkspace();
+  const patchPath = path.join(ws, "cordis.patch.yml");
+  await fs.writeFile(
+    patchPath,
+    [
+      "- id: agyfast4dsh",
+      "  config:",
+      "    enabled: true",
+      "    mode: 'mcp-auto'",
+      "    debug: false",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  try {
+    // dist/client.mjs must exist and register via DSH __ModuleLoader__
+    const clientCode = await fs.readFile(path.join(rootDir, "dist", "client.mjs"), "utf8");
+    assert.match(clientCode, /__ModuleLoader__/);
+    assert.match(clientCode, /agyfast4dsh\/settings/);
+
+    // Loopback origin check
+    assert.equal(
+      plugin.isSameOriginLoopback({ origin: "http://127.0.0.1:3000", host: "127.0.0.1:3000" }),
+      true,
+    );
+    assert.equal(
+      plugin.isSameOriginLoopback({ origin: "https://evil.example.com", host: "127.0.0.1:3000" }),
+      false,
+    );
+
+    // Snapshot + saveSettingsPatch round-trip
+    const cfg = plugin.resolveConfig({ mode: "mcp-auto", debug: false, profilePatchPath: patchPath });
+    const snap = plugin.getSettingsSnapshot({
+      config: cfg,
+      activeMode: "official-mcp-client",
+      profilePatchPath: patchPath,
+    });
+    assert.equal(snap.mode, "mcp-auto");
+    assert.equal(snap.pluginVersion, plugin.PLUGIN_VERSION);
+
+    const saved = plugin.saveSettingsPatch(
+      { mode: "native", debug: true, mcpTimeoutMs: 240_000 },
+      { currentConfig: cfg, profilePatchPath: patchPath },
+    );
+    assert.equal(saved.ok, true);
+    assert.equal(saved.restartRequired, true);
+    const updatedPatch = await fs.readFile(patchPath, "utf8");
+    assert.match(updatedPatch, /mode:\s*'native'/);
+    assert.match(updatedPatch, /debug:\s*true/);
+    assert.match(updatedPatch, /mcpTimeoutMs:\s*240000/);
+
+    // Verify webServer optional route registration in apply()
+    const routes = [];
+    const fake = createFakeContext();
+    fake.ctx.webServer = {
+      register(entry) {
+        routes.push(entry);
+        return () => {};
+      },
+    };
+    const origGet = fake.ctx.get.bind(fake.ctx);
+    fake.ctx.get = (name) => (name === "webServer" ? fake.ctx.webServer : origGet(name));
+    const dispose = plugin.apply(fake.ctx, { mode: "native", autoWritePatch: false });
+    assert.ok(routes.some((r) => r.path === plugin.SETTINGS_ROUTE));
+    dispose();
+  } finally {
+    await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});

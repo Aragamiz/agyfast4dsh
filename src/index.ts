@@ -15,6 +15,10 @@ import {
   StdioMcpBridgeClient,
 } from "./mcp-bridge.js";
 import { buildRoutingRules } from "./rules.js";
+import {
+  registerSettingsRoutes,
+  type WebServerServiceLike,
+} from "./settings-bridge.js";
 import { WorkspaceSnapshotProvider } from "./snapshot-provider.js";
 import {
   buildToolDefinitions,
@@ -269,6 +273,27 @@ export function apply(
     }
   }
 
+  const attachSettings = (ws: WebServerServiceLike) =>
+    registerSettingsRoutes(ws, {
+      getConfig: () => config,
+      getActiveMode: () => activeMode,
+      profilePatchPath: config.profilePatchPath || undefined,
+    });
+
+  const webServer = getOptionalService<WebServerServiceLike>(ctx, "webServer");
+  if (webServer) {
+    disposers.push(attachSettings(webServer));
+  } else if (typeof ctx.inject === "function") {
+    const maybeDispose = ctx.inject(["webServer"], (wsCtx) => {
+      const lateWs = getOptionalService<WebServerServiceLike>(wsCtx, "webServer");
+      if (!lateWs) return;
+      return attachSettings(lateWs);
+    });
+    if (typeof maybeDispose === "function") {
+      disposers.push(maybeDispose as () => void);
+    }
+  }
+
   let disposed = false;
   const dispose = () => {
     if (disposed) return;
@@ -311,6 +336,7 @@ export {
 export { DebugLogger, resolveDefaultDebugLogPath, summarizeValue } from "./debug-logger.js";
 export {
   discoverAgyFastServer,
+  PLUGIN_VERSION,
   resolveDshPluginCacheDir,
   resolveSafeMcpSpawnCwd,
   resolveSystemNodeBinary,
@@ -318,5 +344,18 @@ export {
   buildMcpBridgeToolDefinitions,
 } from "./mcp-bridge.js";
 export { buildRoutingRules } from "./rules.js";
+export {
+  getSettingsSnapshot,
+  isSameOriginLoopback,
+  registerSettingsRoutes,
+  saveSettingsPatch,
+  SETTINGS_ROUTE,
+  upsertAgyFastConfigInPatch,
+  type AgyFastActiveMode,
+  type SaveSettingsResult,
+  type SettingsPatchInput,
+  type SettingsSnapshot,
+  type WebServerServiceLike,
+} from "./settings-bridge.js";
 export { WorkspaceSnapshotProvider } from "./snapshot-provider.js";
 export { buildToolDefinitions, extractSessionCwd, extractSessionCwdWithSource } from "./tools.js";

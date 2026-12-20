@@ -6766,7 +6766,7 @@ async function findMissingAncestorDirs(dir) {
   return missing;
 }
 var pendingEditCommit = Promise.resolve();
-async function commitPlannedWrites(plans) {
+async function commitPlannedWrites(plans, signal) {
   const previous = pendingEditCommit;
   let release;
   pendingEditCommit = new Promise((resolve) => {
@@ -6793,18 +6793,24 @@ async function commitPlannedWrites(plans) {
         throw new Error(`Edit conflict: ${plan.relPath} changed after planning; re-read and retry`);
       }
     }
-    await writePlannedFiles(plans);
+    if (signal?.aborted) {
+      throw new Error("Tool call aborted before writing files.");
+    }
+    await writePlannedFiles(plans, signal);
   } finally {
     release();
   }
 }
-async function writePlannedFiles(plans) {
+async function writePlannedFiles(plans, signal) {
   const written = [];
   const createdDirs = [];
   const createdDirSet = /* @__PURE__ */ new Set();
   try {
     for (const plan of plans) {
       if (plan.isNoOp) continue;
+      if (signal?.aborted) {
+        throw new Error("Tool call aborted before writing files.");
+      }
       const target = plan.writeTargetPath;
       const dir = path6.dirname(target);
       const missingDirs = await findMissingAncestorDirs(dir);
@@ -7458,6 +7464,12 @@ function packCompactDiffsWithinBudget(diffBlocks, maxBytes) {
   return truncated ? `${kept.join("\n")}${footer}` : kept.join("\n");
 }
 async function runApplyEdits(input) {
+  if (input?.signal?.aborted) {
+    return {
+      text: "Tool call aborted before writing files.",
+      isError: true
+    };
+  }
   const parsedEdits = parseMaybeJsonArray(input?.edits);
   if (!parsedEdits.ok) {
     if (parsedEdits.kind === "corrupted_literal" || parsedEdits.kind === "wrong_type" && (typeof input?.edits === "boolean" || input?.edits === null)) {
@@ -7917,8 +7929,14 @@ Example: ${TOOL_VALIDATION_EXAMPLES.apply_edits}`;
     };
   }
   if (!input.dryRun) {
+    if (input.signal?.aborted) {
+      return {
+        text: "Tool call aborted before writing files.",
+        isError: true
+      };
+    }
     try {
-      await commitPlannedWrites(plans);
+      await commitPlannedWrites(plans, input.signal);
     } catch (err) {
       return {
         text: truncateWithByteNotice(err instanceof Error ? err.message : String(err), DEFAULT_INLINE_MAX_BYTES),
@@ -21074,6 +21092,9 @@ async function wrapExecution(toolName, logger, exec, args, fn, workingDirectory)
     exec.signal?.addEventListener("abort", onAbort, { once: true });
   }) : null;
   try {
+    if (exec?.signal?.aborted) {
+      throw new Error("Tool call aborted before execution.");
+    }
     const execPromise = fn(cwdRes.cwd, exec?.signal);
     const res = abortPromise ? await Promise.race([execPromise, abortPromise]) : await execPromise;
     const isError = Boolean(res.isError);
@@ -21289,11 +21310,16 @@ function buildToolDefinitions(config, logger, workingDirectory) {
         logger,
         exec,
         args,
-        (cwd) => runReadSlices({
-          ...args,
-          cwd,
-          maxChars: clampMaxChars(args.maxChars, maxBytes)
-        }),
+        (cwd, signal) => {
+          if (signal?.aborted) {
+            return Promise.reject(new Error("Tool call aborted before execution."));
+          }
+          return runReadSlices({
+            ...args,
+            cwd,
+            maxChars: clampMaxChars(args.maxChars, maxBytes)
+          });
+        },
         workingDirectory
       )
     }),
@@ -21322,11 +21348,16 @@ function buildToolDefinitions(config, logger, workingDirectory) {
         logger,
         exec,
         args,
-        (cwd) => runQuickOutline({
-          ...args,
-          cwd,
-          maxChars: clampMaxChars(args.maxChars, maxBytes)
-        }),
+        (cwd, signal) => {
+          if (signal?.aborted) {
+            return Promise.reject(new Error("Tool call aborted before execution."));
+          }
+          return runQuickOutline({
+            ...args,
+            cwd,
+            maxChars: clampMaxChars(args.maxChars, maxBytes)
+          });
+        },
         workingDirectory
       )
     }),
@@ -21419,6 +21450,7 @@ function registerToolsAtomically(tools, definitions) {
 }
 
 // src/mcp-bridge.ts
+var PLUGIN_VERSION = "0.1.0-beta.2";
 function isScriptFile(filePath) {
   const lower = filePath.toLowerCase();
   return lower.endsWith(".mjs") || lower.endsWith(".js") || lower.endsWith(".cjs");
@@ -21652,7 +21684,7 @@ var StdioMcpBridgeClient = class {
         {
           protocolVersion: "2024-11-05",
           capabilities: {},
-          clientInfo: { name: "agyfast4dsh", version: "0.1.0" }
+          clientInfo: { name: "agyfast4dsh", version: PLUGIN_VERSION }
         },
         this.startupTimeoutMs
       );
@@ -22098,14 +22130,456 @@ function buildRoutingRules(tools, prefix) {
   return lines.join("\n");
 }
 
+// src/settings-bridge.ts
+import fs12 from "node:fs";
+import path15 from "node:path";
+var SETTINGS_ROUTE = "/agyfast4dsh/settings";
+var LOOPBACK_HOSTNAMES = /* @__PURE__ */ new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+var MAX_BODY_BYTES = 64 * 1024;
+var DEFAULT_PLUGIN_VERSION = PLUGIN_VERSION;
+var VALID_MODES = /* @__PURE__ */ new Set(["mcp-auto", "auto", "mcp", "native"]);
+function normalizeModeStrict(raw) {
+  if (typeof raw !== "string") return void 0;
+  const trimmed = raw.trim().toLowerCase();
+  return VALID_MODES.has(trimmed) ? trimmed : void 0;
+}
+function formatYamlScalar(value) {
+  if (typeof value === "boolean" || typeof value === "number") {
+    return String(value);
+  }
+  return `'${value.replace(/'/g, "''")}'`;
+}
+function readPatchFileSafe(patchPath) {
+  if (!patchPath) return "";
+  try {
+    return fs12.readFileSync(patchPath, "utf8");
+  } catch {
+    return "";
+  }
+}
+function getSettingsSnapshot(options) {
+  const { config, activeMode } = options;
+  const nodeInfo = resolveSystemNodeBinary();
+  const discovered = discoverAgyFastServer(config.serverPath);
+  const patchPath = resolveProfilePatchPath(
+    options.patchPath || config.profilePatchPath || void 0
+  );
+  const patchContent = readPatchFileSafe(patchPath);
+  const officialMcpActiveInPatch = isOfficialMcpBridgeActiveInContent(patchContent);
+  return {
+    configuredMode: config.mode,
+    mode: config.mode,
+    activeMode,
+    autoWritePatch: config.autoWritePatch,
+    mcpTimeoutMs: config.mcpTimeoutMs,
+    debug: config.debug,
+    injectRules: config.injectRules,
+    injectSnapshot: config.injectSnapshot,
+    serverPath: config.serverPath,
+    detectedNodePath: nodeInfo.command || null,
+    detectedNodeMajor: nodeInfo.major ?? null,
+    needsElectronRunAsNode: nodeInfo.needsElectronRunAsNode,
+    detectedAgyFastPath: discovered?.targetPath ?? null,
+    detectedAgyFastSource: discovered?.source ?? null,
+    patchPath: patchPath ?? null,
+    officialMcpActiveInPatch,
+    restartRequired: Boolean(options.restartRequired),
+    pluginVersion: options.pluginVersion || DEFAULT_PLUGIN_VERSION
+  };
+}
+var ENTRY_START_RE = /^(\s*)-\s+(id|name):\s*['"]?agyfast4dsh['"]?\s*(?:#.*)?$/;
+var TOP_LEVEL_ITEM_RE = /^-\s+/;
+var CONFIG_KEY_RE = /^(\s*)config:\s*(?:#.*)?$/;
+function findEntryRange(lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = ENTRY_START_RE.exec(lines[i]);
+    if (!match) continue;
+    const itemIndent = match[1].length;
+    let end = lines.length;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const line = lines[j];
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const indent = line.length - line.trimStart().length;
+      if (indent <= itemIndent && TOP_LEVEL_ITEM_RE.test(line.trimStart())) {
+        end = j;
+        break;
+      }
+      if (indent < itemIndent) {
+        end = j;
+        break;
+      }
+    }
+    return { start: i, end, itemIndent };
+  }
+  return null;
+}
+function updateConfigBlockLines(blockLines, itemIndent, updates) {
+  const entries = [
+    ["mode", updates.mode],
+    ["autoWritePatch", updates.autoWritePatch],
+    ["mcpTimeoutMs", updates.mcpTimeoutMs],
+    ["debug", updates.debug],
+    ["injectRules", updates.injectRules],
+    ["injectSnapshot", updates.injectSnapshot]
+  ];
+  if (updates.serverPath !== void 0) {
+    entries.push(["serverPath", updates.serverPath]);
+  }
+  const updateMap = new Map(entries);
+  const propIndent = " ".repeat(itemIndent + 2);
+  const childIndent = " ".repeat(itemIndent + 4);
+  let configIdx = -1;
+  for (let i = 1; i < blockLines.length; i += 1) {
+    if (CONFIG_KEY_RE.test(blockLines[i])) {
+      configIdx = i;
+      break;
+    }
+  }
+  if (configIdx === -1) {
+    let insertAt = blockLines.length;
+    while (insertAt > 1 && blockLines[insertAt - 1].trim() === "") {
+      insertAt -= 1;
+    }
+    const newLines = [
+      `${propIndent}config:`,
+      ...entries.map(([k, v]) => `${childIndent}${k}: ${formatYamlScalar(v)}`)
+    ];
+    return [
+      ...blockLines.slice(0, insertAt),
+      ...newLines,
+      ...blockLines.slice(insertAt)
+    ];
+  }
+  const configIndent = blockLines[configIdx].length - blockLines[configIdx].trimStart().length;
+  let configEnd = blockLines.length;
+  let detectedChildIndent = childIndent;
+  for (let i = configIdx + 1; i < blockLines.length; i += 1) {
+    const line = blockLines[i];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent <= configIndent) {
+      configEnd = i;
+      break;
+    }
+    if (detectedChildIndent === childIndent && indent > configIndent) {
+      detectedChildIndent = " ".repeat(indent);
+    }
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const out = [...blockLines];
+  for (let i = configIdx + 1; i < configEnd; i += 1) {
+    const line = out[i];
+    const match = /^(\s*)([A-Za-z0-9_]+):\s*/.exec(line);
+    if (!match) continue;
+    const indent = match[1].length;
+    if (indent !== detectedChildIndent.length) continue;
+    const key = match[2];
+    if (!updateMap.has(key)) continue;
+    seen.add(key);
+    out[i] = `${match[1]}${key}: ${formatYamlScalar(updateMap.get(key))}`;
+  }
+  const missing = [];
+  for (const [k, v] of entries) {
+    if (!seen.has(k)) {
+      missing.push(`${detectedChildIndent}${k}: ${formatYamlScalar(v)}`);
+    }
+  }
+  if (missing.length > 0) {
+    let insertAt = configEnd;
+    while (insertAt > configIdx + 1 && out[insertAt - 1].trim() === "") {
+      insertAt -= 1;
+    }
+    out.splice(insertAt, 0, ...missing);
+  }
+  return out;
+}
+function upsertAgyFastConfigInPatch(content, updates) {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const normalized = content.replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  const range = findEntryRange(lines);
+  if (range) {
+    const updatedBlock = updateConfigBlockLines(
+      lines.slice(range.start, range.end),
+      range.itemIndent,
+      updates
+    );
+    const merged = [
+      ...lines.slice(0, range.start),
+      ...updatedBlock,
+      ...lines.slice(range.end)
+    ];
+    return merged.join(eol);
+  }
+  const trimmedEnd = normalized.replace(/\n+$/, "");
+  const appended = [
+    "- id: agyfast4dsh",
+    "  disabled: false",
+    "  config:",
+    `    mode: ${formatYamlScalar(updates.mode)}`,
+    `    autoWritePatch: ${formatYamlScalar(updates.autoWritePatch)}`,
+    `    mcpTimeoutMs: ${formatYamlScalar(updates.mcpTimeoutMs)}`,
+    `    debug: ${formatYamlScalar(updates.debug)}`,
+    `    injectRules: ${formatYamlScalar(updates.injectRules)}`,
+    `    injectSnapshot: ${formatYamlScalar(updates.injectSnapshot)}`
+  ];
+  if (updates.serverPath !== void 0) {
+    appended.push(`    serverPath: ${formatYamlScalar(updates.serverPath)}`);
+  }
+  const prefix = trimmedEnd ? `${trimmedEnd}
+
+` : "";
+  return `${prefix}${appended.join("\n")}
+`.replace(/\n/g, eol);
+}
+function writePatchAtomically(patchPath, original, updated) {
+  const backupPath = `${patchPath}.bak-agyfast4dsh`;
+  if (original && !fs12.existsSync(backupPath)) {
+    try {
+      fs12.writeFileSync(backupPath, original, "utf8");
+    } catch {
+    }
+  }
+  const tmpPath = `${patchPath}.${process.pid}.${Date.now()}.tmp`;
+  fs12.writeFileSync(tmpPath, updated, "utf8");
+  try {
+    fs12.renameSync(tmpPath, patchPath);
+  } catch {
+    fs12.writeFileSync(patchPath, updated, "utf8");
+    try {
+      fs12.unlinkSync(tmpPath);
+    } catch {
+    }
+  }
+}
+function saveSettingsPatch(input, options) {
+  if (!input || typeof input !== "object") {
+    return {
+      ok: false,
+      restartRequired: false,
+      error: "Invalid settings payload."
+    };
+  }
+  if (input.mode !== void 0 && normalizeModeStrict(input.mode) === void 0) {
+    return {
+      ok: false,
+      restartRequired: false,
+      error: `Invalid mode '${String(input.mode)}'. Expected one of: mcp-auto, mcp, native.`
+    };
+  }
+  const patchPath = resolveProfilePatchPath(
+    options.profilePatchPath || options.currentConfig.profilePatchPath || void 0
+  );
+  if (!patchPath) {
+    return {
+      ok: false,
+      restartRequired: false,
+      error: "Could not locate DSH profile cordis.patch.yml."
+    };
+  }
+  const merged = resolveConfig({
+    ...options.currentConfig,
+    ...input.mode !== void 0 ? { mode: input.mode } : {},
+    ...input.autoWritePatch !== void 0 ? { autoWritePatch: input.autoWritePatch } : {},
+    ...input.mcpTimeoutMs !== void 0 ? { mcpTimeoutMs: input.mcpTimeoutMs } : {},
+    ...input.debug !== void 0 ? { debug: input.debug } : {},
+    ...input.injectRules !== void 0 ? { injectRules: input.injectRules } : {},
+    ...input.injectSnapshot !== void 0 ? { injectSnapshot: input.injectSnapshot } : {},
+    ...input.serverPath !== void 0 ? { serverPath: input.serverPath } : {}
+  });
+  let original = "";
+  try {
+    original = fs12.readFileSync(patchPath, "utf8");
+  } catch (err) {
+    return {
+      ok: false,
+      restartRequired: false,
+      patchPath,
+      error: `Failed to read ${path15.basename(patchPath)}: ${err instanceof Error ? err.message : String(err)}`
+    };
+  }
+  const updated = upsertAgyFastConfigInPatch(original, {
+    mode: merged.mode,
+    autoWritePatch: merged.autoWritePatch,
+    mcpTimeoutMs: merged.mcpTimeoutMs,
+    debug: merged.debug,
+    injectRules: merged.injectRules,
+    injectSnapshot: merged.injectSnapshot,
+    serverPath: input.serverPath !== void 0 ? merged.serverPath : void 0
+  });
+  try {
+    if (updated !== original) {
+      writePatchAtomically(patchPath, original, updated);
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      restartRequired: false,
+      patchPath,
+      error: `Failed to write ${path15.basename(patchPath)}: ${err instanceof Error ? err.message : String(err)}`
+    };
+  }
+  let patchSync;
+  if (merged.mode === "native") {
+    patchSync = syncOfficialMcpPatch({
+      enabled: false,
+      toolCallTimeoutMs: merged.mcpTimeoutMs,
+      profilePatchPath: patchPath
+    });
+  } else if (merged.autoWritePatch && (merged.mode === "mcp-auto" || merged.mode === "auto")) {
+    const discovered = discoverAgyFastServer(merged.serverPath);
+    patchSync = syncOfficialMcpPatch({
+      enabled: true,
+      server: discovered,
+      toolCallTimeoutMs: merged.mcpTimeoutMs,
+      profilePatchPath: patchPath
+    });
+  }
+  return {
+    ok: true,
+    restartRequired: true,
+    patchPath,
+    patchSync
+  };
+}
+function isSameOriginLoopback(headers) {
+  const host = headers.host;
+  const origin = headers.origin;
+  if (typeof host !== "string" || !host) return false;
+  let hostUrl;
+  try {
+    hostUrl = new URL(`http://${host}`);
+  } catch {
+    return false;
+  }
+  if (!LOOPBACK_HOSTNAMES.has(hostUrl.hostname.toLowerCase())) {
+    return false;
+  }
+  if (!origin) return true;
+  if (typeof origin !== "string") return false;
+  try {
+    const originUrl = new URL(origin);
+    return originUrl.host === hostUrl.host;
+  } catch {
+    return false;
+  }
+}
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store"
+  });
+  res.end(JSON.stringify(payload));
+}
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        reject(new Error("Request body exceeds 64 KB limit."));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error("Invalid JSON body."));
+      }
+    });
+    req.on("error", (err) => reject(err));
+  });
+}
+function registerSettingsRoutes(webServer, options) {
+  if (typeof webServer?.register !== "function") {
+    return () => {
+    };
+  }
+  let pendingRestart = false;
+  const dispose = webServer.register({
+    kind: "exact",
+    path: SETTINGS_ROUTE,
+    async handler(req, res) {
+      const method = (req.method || "GET").toUpperCase();
+      if (method === "GET") {
+        const snapshot = getSettingsSnapshot({
+          config: options.getConfig(),
+          activeMode: options.getActiveMode(),
+          patchPath: options.profilePatchPath,
+          restartRequired: pendingRestart,
+          pluginVersion: options.pluginVersion
+        });
+        sendJson(res, 200, snapshot);
+        return;
+      }
+      if (method === "POST" || method === "PUT") {
+        if (!isSameOriginLoopback(req.headers)) {
+          sendJson(res, 403, { ok: false, error: "Same-origin loopback request required." });
+          return;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(res, 400, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+          return;
+        }
+        const currentConfig = options.getConfig();
+        const result = saveSettingsPatch(body, {
+          currentConfig,
+          profilePatchPath: options.profilePatchPath
+        });
+        if (!result.ok) {
+          const status = result.error?.startsWith("Invalid") ? 400 : 500;
+          sendJson(res, status, result);
+          return;
+        }
+        if (result.restartRequired) {
+          pendingRestart = true;
+        }
+        const nextConfig = resolveConfig({
+          ...currentConfig,
+          ...body && typeof body === "object" ? body : {}
+        });
+        const snapshot = getSettingsSnapshot({
+          config: nextConfig,
+          activeMode: options.getActiveMode(),
+          patchPath: result.patchPath || options.profilePatchPath,
+          restartRequired: pendingRestart,
+          pluginVersion: options.pluginVersion
+        });
+        sendJson(res, 200, { ...result, snapshot });
+        return;
+      }
+      sendJson(res, 405, { ok: false, error: `Method ${method} not allowed.` });
+    }
+  });
+  return typeof dispose === "function" ? dispose : () => {
+  };
+}
+
 // src/snapshot-provider.ts
-import { promises as fs13 } from "node:fs";
-import path16 from "node:path";
+import { promises as fs14 } from "node:fs";
+import path17 from "node:path";
 
 // src/utils/snapshot.ts
-import { promises as fs12 } from "node:fs";
+import { promises as fs13 } from "node:fs";
 import os7 from "node:os";
-import path15 from "node:path";
+import path16 from "node:path";
 import { performance as performance2 } from "node:perf_hooks";
 var DEFAULT_SCAN_TIMEOUT_MS = 250;
 var HARDENED_GIT_BASE_ARGS = [
@@ -22127,15 +22601,15 @@ var HARDENED_GIT_BASE_ARGS = [
   "--no-pager"
 ];
 async function findGitEntry(workspaceDir) {
-  let cur = path15.resolve(workspaceDir);
+  let cur = path16.resolve(workspaceDir);
   while (true) {
-    const candidate = path15.join(cur, ".git");
+    const candidate = path16.join(cur, ".git");
     try {
-      await fs12.lstat(candidate);
+      await fs13.lstat(candidate);
       return candidate;
     } catch {
     }
-    const parent = path15.dirname(cur);
+    const parent = path16.dirname(cur);
     if (parent === cur) return null;
     cur = parent;
   }
@@ -22143,15 +22617,15 @@ async function findGitEntry(workspaceDir) {
 async function readBranchFromGitEntry(gitEntry) {
   if (!gitEntry) return null;
   try {
-    const st = await fs12.stat(gitEntry);
+    const st = await fs13.stat(gitEntry);
     let gitDir = gitEntry;
     if (st.isFile()) {
-      const ptr = await fs12.readFile(gitEntry, "utf8");
+      const ptr = await fs13.readFile(gitEntry, "utf8");
       const m = /^gitdir:\s*(.+)$/im.exec(ptr.trim());
       if (!m?.[1]) return null;
-      gitDir = path15.resolve(path15.dirname(gitEntry), m[1].trim());
+      gitDir = path16.resolve(path16.dirname(gitEntry), m[1].trim());
     }
-    const headRaw = (await fs12.readFile(path15.join(gitDir, "HEAD"), "utf8")).trim();
+    const headRaw = (await fs13.readFile(path16.join(gitDir, "HEAD"), "utf8")).trim();
     const refMatch = /^ref:\s*refs\/heads\/(.+)$/.exec(headRaw);
     return refMatch?.[1]?.trim() || "HEAD";
   } catch {
@@ -22172,20 +22646,20 @@ function parsePorcelainBranchHeader(headerLine) {
   return { branch: branchOnly, isUnborn: false };
 }
 async function resolveNestedRepoInfo(workspaceDir, gitEntry) {
-  if (path15.dirname(gitEntry) === path15.resolve(workspaceDir)) {
+  if (path16.dirname(gitEntry) === path16.resolve(workspaceDir)) {
     return { nestingDepth: 0, effectiveGitEntry: gitEntry };
   }
-  const realWorkspace = await fs12.realpath(workspaceDir).catch(() => path15.resolve(workspaceDir));
+  const realWorkspace = await fs13.realpath(workspaceDir).catch(() => path16.resolve(workspaceDir));
   const realEntry = await findGitEntry(realWorkspace);
   if (!realEntry) {
     return { nestingDepth: 0, effectiveGitEntry: gitEntry };
   }
-  const rel = path15.relative(path15.dirname(realEntry), realWorkspace);
-  if (!rel || rel.startsWith("..") || path15.isAbsolute(rel)) {
+  const rel = path16.relative(path16.dirname(realEntry), realWorkspace);
+  if (!rel || rel.startsWith("..") || path16.isAbsolute(rel)) {
     return { nestingDepth: 0, effectiveGitEntry: realEntry };
   }
   return {
-    nestingDepth: rel.split(path15.sep).filter(Boolean).length,
+    nestingDepth: rel.split(path16.sep).filter(Boolean).length,
     effectiveGitEntry: realEntry
   };
 }
@@ -22491,35 +22965,35 @@ function isSystemUserParentPath(p) {
   return lowerPosix === "/users" || lowerPosix === "/home" || /^[a-z]:\/users$/i.test(lowerPosix) || /^[a-z]:\/documents and settings$/i.test(lowerPosix);
 }
 function normalizePathForCompare(p) {
-  const resolved = path15.resolve(p);
-  const root = path15.parse(resolved).root;
+  const resolved = path16.resolve(p);
+  const root = path16.parse(resolved).root;
   const trimmed = resolved.length > root.length ? resolved.replace(/[\\/]+$/, "") : resolved;
   return process.platform === "win32" || process.platform === "darwin" ? trimmed.toLowerCase() : trimmed;
 }
 async function boundedRealpath(p, deadlineMs) {
   if (deadlineMs === void 0) {
-    return fs12.realpath(p).catch(() => p);
+    return fs13.realpath(p).catch(() => p);
   }
-  const res = await raceWithDeadline(fs12.realpath(p), deadlineMs);
+  const res = await raceWithDeadline(fs13.realpath(p), deadlineMs);
   return res.ok ? res.value : p;
 }
 async function isHomeOrSystemRoot(workspaceDir, deadlineMs, env = process.env) {
-  const resolved = path15.resolve(workspaceDir);
-  if (path15.parse(resolved).root === resolved) return true;
+  const resolved = path16.resolve(workspaceDir);
+  if (path16.parse(resolved).root === resolved) return true;
   if (isSystemUserParentPath(resolved)) return true;
-  const isFullAbsPath = (p) => process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(p) : path15.isAbsolute(p);
+  const isFullAbsPath = (p) => process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(p) : path16.isAbsolute(p);
   const driveHome = process.platform === "win32" && typeof env.HOMEDRIVE === "string" && typeof env.HOMEPATH === "string" && env.HOMEDRIVE.trim() && env.HOMEPATH.trim() ? `${env.HOMEDRIVE.trim()}${env.HOMEPATH.trim()}` : "";
   const homeCandidates = /* @__PURE__ */ new Set();
   for (const cand of [env.HOME, env.USERPROFILE, driveHome]) {
     if (typeof cand === "string" && cand.trim() && isFullAbsPath(cand.trim())) {
-      homeCandidates.add(path15.resolve(cand.trim()));
+      homeCandidates.add(path16.resolve(cand.trim()));
     }
   }
   if (homeCandidates.size === 0 || env === process.env) {
     try {
       const osHome = os7.homedir();
       if (osHome && isFullAbsPath(osHome)) {
-        homeCandidates.add(path15.resolve(osHome));
+        homeCandidates.add(path16.resolve(osHome));
       }
     } catch {
     }
@@ -22533,7 +23007,7 @@ async function isHomeOrSystemRoot(workspaceDir, deadlineMs, env = process.env) {
     boundedRealpath(resolved, deadlineMs),
     ...candList.map((cand) => boundedRealpath(cand, deadlineMs))
   ]);
-  if (path15.parse(realWorkspace).root === realWorkspace) return true;
+  if (path16.parse(realWorkspace).root === realWorkspace) return true;
   if (isSystemUserParentPath(realWorkspace)) return true;
   const wsKeys = /* @__PURE__ */ new Set([resolvedKey, normalizePathForCompare(realWorkspace)]);
   for (const realCand of realCands) {
@@ -22898,7 +23372,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("package.json")) return;
       try {
-        const raw = await fs12.readFile(path15.join(dirPath, "package.json"), "utf8");
+        const raw = await fs13.readFile(path16.join(dirPath, "package.json"), "utf8");
         const pkg = JSON.parse(raw);
         const pkgName = typeof pkg.name === "string" ? pkg.name.trim() : "";
         const allScriptNames = pkg.scripts && typeof pkg.scripts === "object" && !Array.isArray(pkg.scripts) ? Object.keys(pkg.scripts) : [];
@@ -22921,7 +23395,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
       for (const name2 of ["Makefile", "makefile"]) {
         if (!hasFile(name2)) continue;
         try {
-          const raw = await fs12.readFile(path15.join(dirPath, name2), "utf8");
+          const raw = await fs13.readFile(path16.join(dirPath, name2), "utf8");
           const targets = [];
           for (const line of raw.split(/\r?\n/)) {
             const m = /^([A-Za-z0-9_.-]+)\s*:(?!=)/.exec(line);
@@ -22942,7 +23416,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("pom.xml")) return;
       try {
-        const raw = await fs12.readFile(path15.join(dirPath, "pom.xml"), "utf8");
+        const raw = await fs13.readFile(path16.join(dirPath, "pom.xml"), "utf8");
         const stripped = raw.replace(/<parent>[\s\S]*?<\/parent>/i, "");
         const m = /<artifactId>\s*([^<\s]+)\s*<\/artifactId>/i.exec(stripped);
         hints.push(
@@ -22956,7 +23430,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
       for (const name2 of ["build.gradle.kts", "build.gradle"]) {
         if (!hasFile(name2)) continue;
         try {
-          await fs12.access(path15.join(dirPath, name2));
+          await fs13.access(path16.join(dirPath, name2));
           hints.push(`${prefix}${name2} (gradle)`);
           break;
         } catch {
@@ -22967,7 +23441,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("pyproject.toml")) return;
       try {
-        const raw = await fs12.readFile(path15.join(dirPath, "pyproject.toml"), "utf8");
+        const raw = await fs13.readFile(path16.join(dirPath, "pyproject.toml"), "utf8");
         const tools = ["pytest", "ruff", "mypy", "poetry", "uv"].filter(
           (tool) => new RegExp(`^\\s*\\[{1,2}tool\\.${tool}(?:\\s*\\]|\\.)`, "m").test(raw)
         );
@@ -22984,7 +23458,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("Cargo.toml")) return;
       try {
-        const raw = await fs12.readFile(path15.join(dirPath, "Cargo.toml"), "utf8");
+        const raw = await fs13.readFile(path16.join(dirPath, "Cargo.toml"), "utf8");
         const isWorkspace = /^\s*\[workspace\]/m.test(raw);
         hints.push(
           isWorkspace ? `${prefix}Cargo.toml (workspace)` : `${prefix}Cargo.toml`
@@ -22996,7 +23470,7 @@ async function detectManifestsInDir(dirPath, prefix, knownFiles) {
     (async () => {
       if (!hasFile("go.mod")) return;
       try {
-        const raw = await fs12.readFile(path15.join(dirPath, "go.mod"), "utf8");
+        const raw = await fs13.readFile(path16.join(dirPath, "go.mod"), "utf8");
         const m = /^module\s+(\S+)/m.exec(raw);
         hints.push(m?.[1] ? `${prefix}go.mod (${m[1]})` : `${prefix}go.mod`);
       } catch {
@@ -23030,7 +23504,7 @@ async function getProjectAndEnvSummary(workspaceDir, topRes, rootManifestPromise
             continue;
           }
           if (performance2.now() >= deadlineMs) break;
-          const subDirPath = path15.join(workspaceDir, d.name);
+          const subDirPath = path16.join(workspaceDir, d.name);
           const subKnownFiles = new Set(
             subDirRead.value.filter((e) => !e.isDirectory()).map((e) => e.name)
           );
@@ -23106,11 +23580,11 @@ async function buildWorkspaceSnapshot(workspaceDir, options = {}) {
   const gitTimeoutMs = options.gitTimeoutMs ?? 800;
   const scanTimeoutMs = typeof options.scanTimeoutMs === "number" && Number.isFinite(options.scanTimeoutMs) ? Math.max(1, Math.trunc(options.scanTimeoutMs)) : DEFAULT_SCAN_TIMEOUT_MS;
   const scanDeadline = performance2.now() + scanTimeoutMs;
-  const statRes = await raceWithDeadline(fs12.stat(workspaceDir), scanDeadline);
+  const statRes = await raceWithDeadline(fs13.stat(workspaceDir), scanDeadline);
   if (!statRes.ok || !statRes.value.isDirectory()) return null;
   const gitPromise = getGitSummary(workspaceDir, gitTimeoutMs, options.gitExec);
   const topResPromise = raceWithDeadline(
-    fs12.readdir(workspaceDir, { withFileTypes: true }),
+    fs13.readdir(workspaceDir, { withFileTypes: true }),
     scanDeadline
   );
   const rootManifestPromise = topResPromise.then(
@@ -23152,7 +23626,7 @@ async function buildWorkspaceSnapshot(workspaceDir, options = {}) {
       return timedOut;
     }
     const promise = raceWithDeadline(
-      fs12.readdir(path15.join(workspaceDir, dirName), { withFileTypes: true }),
+      fs13.readdir(path16.join(workspaceDir, dirName), { withFileTypes: true }),
       scanDeadline
     ).then((res) => {
       if (res.ok) return res;
@@ -23270,7 +23744,7 @@ var WorkspaceSnapshotProvider = class {
     if (typeof rawCwd !== "string") return "";
     const trimmed = rawCwd.trim();
     if (!trimmed) return "";
-    const key = path16.resolve(trimmed);
+    const key = path17.resolve(trimmed);
     const nowMs = this.now();
     const cached = this.cache.get(key);
     if (cached) {
@@ -23297,7 +23771,7 @@ var WorkspaceSnapshotProvider = class {
     if (typeof rawCwd !== "string") return "";
     const trimmed = rawCwd.trim();
     if (!trimmed) return "";
-    const key = path16.resolve(trimmed);
+    const key = path17.resolve(trimmed);
     const nowMs = this.now();
     if (this.ttlMs > 0) {
       const cached = this.cache.get(key);
@@ -23329,7 +23803,7 @@ var WorkspaceSnapshotProvider = class {
   }
   async compute(resolvedDir, startMs) {
     try {
-      const stat = await fs13.stat(resolvedDir);
+      const stat = await fs14.stat(resolvedDir);
       if (!stat.isDirectory()) return "";
     } catch {
       this.logger?.log("snapshot:result", {
@@ -23565,6 +24039,24 @@ function apply(ctx, rawConfig) {
       }
     }
   }
+  const attachSettings = (ws) => registerSettingsRoutes(ws, {
+    getConfig: () => config,
+    getActiveMode: () => activeMode,
+    profilePatchPath: config.profilePatchPath || void 0
+  });
+  const webServer = getOptionalService(ctx, "webServer");
+  if (webServer) {
+    disposers.push(attachSettings(webServer));
+  } else if (typeof ctx.inject === "function") {
+    const maybeDispose = ctx.inject(["webServer"], (wsCtx) => {
+      const lateWs = getOptionalService(wsCtx, "webServer");
+      if (!lateWs) return;
+      return attachSettings(lateWs);
+    });
+    if (typeof maybeDispose === "function") {
+      disposers.push(maybeDispose);
+    }
+  }
   let disposed = false;
   const dispose = () => {
     if (disposed) return;
@@ -23590,6 +24082,8 @@ export {
   MCP_PATCH_MARKER_START,
   OFFICIAL_MCP_SERVER_NAME,
   OFFICIAL_MCP_TOOL_PREFIX,
+  PLUGIN_VERSION,
+  SETTINGS_ROUTE,
   StdioMcpBridgeClient,
   WorkspaceSnapshotProvider,
   apply,
@@ -23599,9 +24093,12 @@ export {
   discoverAgyFastServer,
   extractSessionCwd,
   extractSessionCwdWithSource,
+  getSettingsSnapshot,
   inject,
   isOfficialMcpBridgeActiveInContent,
+  isSameOriginLoopback,
   name,
+  registerSettingsRoutes,
   renderOfficialMcpPatchBlock,
   resolveConfig,
   resolveDefaultDebugLogPath,
@@ -23609,6 +24106,8 @@ export {
   resolveProfilePatchPath,
   resolveSafeMcpSpawnCwd,
   resolveSystemNodeBinary,
+  saveSettingsPatch,
   summarizeValue,
-  syncOfficialMcpPatch
+  syncOfficialMcpPatch,
+  upsertAgyFastConfigInPatch
 };

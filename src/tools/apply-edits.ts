@@ -1347,7 +1347,7 @@ async function findMissingAncestorDirs(dir: string): Promise<string[]> {
 // still validate snapshots but do not share this in-memory lock.
 let pendingEditCommit = Promise.resolve();
 
-async function commitPlannedWrites(plans: PlannedWrite[]): Promise<void> {
+async function commitPlannedWrites(plans: PlannedWrite[], signal?: AbortSignal): Promise<void> {
   const previous = pendingEditCommit;
   let release!: () => void;
   pendingEditCommit = new Promise<void>((resolve) => {
@@ -1378,13 +1378,16 @@ async function commitPlannedWrites(plans: PlannedWrite[]): Promise<void> {
         throw new Error(`Edit conflict: ${plan.relPath} changed after planning; re-read and retry`);
       }
     }
-    await writePlannedFiles(plans);
+    if (signal?.aborted) {
+      throw new Error("Tool call aborted before writing files.");
+    }
+    await writePlannedFiles(plans, signal);
   } finally {
     release();
   }
 }
 
-async function writePlannedFiles(plans: PlannedWrite[]): Promise<void> {
+async function writePlannedFiles(plans: PlannedWrite[], signal?: AbortSignal): Promise<void> {
   const written: PlannedWrite[] = [];
   const createdDirs: string[] = [];
   const createdDirSet = new Set<string>();
@@ -1392,6 +1395,9 @@ async function writePlannedFiles(plans: PlannedWrite[]): Promise<void> {
   try {
     for (const plan of plans) {
       if (plan.isNoOp) continue;
+      if (signal?.aborted) {
+        throw new Error("Tool call aborted before writing files.");
+      }
       const target = plan.writeTargetPath;
       const dir = path.dirname(target);
       const missingDirs = await findMissingAncestorDirs(dir);
@@ -2216,6 +2222,12 @@ function packCompactDiffsWithinBudget(diffBlocks: string[], maxBytes: number): s
 export async function runApplyEdits(
   input: ApplyEditsInput,
 ): Promise<{ text: string; isError: boolean }> {
+  if (input?.signal?.aborted) {
+    return {
+      text: "Tool call aborted before writing files.",
+      isError: true,
+    };
+  }
   const parsedEdits = parseMaybeJsonArray(input?.edits);
   if (!parsedEdits.ok) {
     if (
@@ -2757,8 +2769,14 @@ export async function runApplyEdits(
 
   // Phase 2: write valid planned files (unless dryRun)
   if (!input.dryRun) {
+    if (input.signal?.aborted) {
+      return {
+        text: "Tool call aborted before writing files.",
+        isError: true,
+      };
+    }
     try {
-      await commitPlannedWrites(plans);
+      await commitPlannedWrites(plans, input.signal);
     } catch (err) {
       return {
         text: truncateWithByteNotice(err instanceof Error ? err.message : String(err), DEFAULT_INLINE_MAX_BYTES),

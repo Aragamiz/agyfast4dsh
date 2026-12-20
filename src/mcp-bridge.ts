@@ -11,6 +11,8 @@ import {
   wrapExecution,
 } from "./tools.js";
 
+export const PLUGIN_VERSION = "0.1.0-beta.2";
+
 export interface DiscoveredMcpServer {
   command: string;
   args: string[];
@@ -310,7 +312,7 @@ export class StdioMcpBridgeClient {
         {
           protocolVersion: "2024-11-05",
           capabilities: {},
-          clientInfo: { name: "agyfast4dsh", version: "0.1.0" },
+          clientInfo: { name: "agyfast4dsh", version: PLUGIN_VERSION },
         },
         this.startupTimeoutMs,
       );

@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to `agyfast4dsh` will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0-beta.2] - 2026-12-20
+
+### Added
+- **Official `dsh-mcp-client` Auto-Configuration (`mcp-auto` default mode)**: Automatically manages the `agyfast-mcp-bridge` entry in DSH `cordis.patch.yml` (with `.bak-agyfast4dsh` backup), delegates tool ownership to `dsh-mcp-client` after restart, and enforces mutual exclusion when switching back to `native` mode.
+- **Dynamic Working Directory & Cancellation (`F1`–`F3`)**:
+  - `F1`: Dynamic `workingDirectory.ensure()` integration with explicit `cwd` override precedence.
+  - `F2`: `AbortSignal` propagation across native tools, `wrapExecution`, and the stdio MCP bridge (`notifications/cancelled`).
+  - `F3`: Expanded test coverage for dynamic cwd, in-flight cancellation, and bridge lifecycle.
+- **Sync Script**: Added workspace/plugin synchronization script (`scripts/sync-dsh.mjs` / sync workflow) for DSH deployment.
+
+### Fixed
+- **A1 (`failFast` regression)**: Fixed `run_checks` so an un-aborted host `AbortSignal` with `failFast: false` no longer cancels sibling checks.
+- **A2 (Electron system Node detection)**: `resolveSystemNodeBinary()` now probes standalone system `node >= 20` on `PATH` / `Program Files` before falling back to `process.execPath` with `ELECTRON_RUN_AS_NODE=1`.
+- **B1–B3 (MCP bridge & tool contract hardening)**:
+  - Fixed stdio MCP bridge framing (`Content-Length` + NDJSON), server-initiated `ping` / request ID collision handling (B2), and `AGY_FAST_CACHE_DIR` / safe non-UNC spawn `cwd` resolution.
+- **C1 (Abort guard before disk writes)**: `runApplyEdits`, `commitPlannedWrites`, and `writePlannedFiles` now check `signal?.aborted` before writing files to disk (triggering atomic rollback if aborted mid-batch), and `read_slices` / `quick_outline` check `signal?.aborted` at execution boundaries.
+- **C4 (Version constant)**: Replaced hardcoded `"0.1.0"` `clientInfo.version` in `src/mcp-bridge.ts` with exported `PLUGIN_VERSION = "0.1.0-beta.2"`.
+
+## [0.1.0-beta.1] - 2026-12-19
+
+### Added
+- **Initial Native DSH Port**: Ported `agy-fast` core tools (`batch_search`, `apply_edits`, `read_slices`, `quick_outline`, `run_checks`) to DeepSeek Harness (`agyfast4dsh`) with Cordis plugin lifecycle, atomic tool registration, and DSH-adapted schemas/routing rules.
+- **Synchronous Workspace Snapshot**: Added `agyfast4dsh:workspace-snapshot` `systemPrompt.context` hook returning synchronous cached workspace summaries without blocking DSH prompt assembly.
+- **Structured Debug Logging & Spill Storage**: Added `DSH_HOME`-aware spill directory (`~/.dsh/cache/agyfast4dsh/spills`) and JSONL debug logger with argument redaction.

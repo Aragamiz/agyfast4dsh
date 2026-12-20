@@ -73,7 +73,7 @@ Reference metrics published by upstream **`INK-Q/agy-fast`** on **Google Antigra
 
 ## Configuration & Client UI
 
-> **Client UI status**: To remain zero-dependency in `v0.1.0-beta`, `agyfast4dsh` **does not currently expose a graphical settings form inside the DSH client Settings UI** (no `./client` UI bundle yet). Adjust all options via your profile's **`cordis.patch.yml`** (e.g., `~/.dsh/profiles/desktop/cordis.patch.yml`) or environment variables; omitted keys fall back to `resolveConfig()` defaults.
+> **Client Settings UI (`v0.1.0-beta.2`)**: Ships a zero-dependency `./client` bundle (`dist/client.mjs`) that registers an **`agyfast4dsh`** section in the DeepSeek Harness Settings UI. Inspect the active mode and discovered Node / `agy-fast` paths, toggle `mode` (`mcp-auto` / `mcp` / `native`), `debug`, `injectRules`, `injectSnapshot`, `autoWritePatch`, and `mcpTimeoutMs` directly from Settings (persists to `cordis.patch.yml`; restart DSH to apply). On Windows, avoid passing raw UNC paths (`\\server\share\...`) as `run_checks` `cwd` because `cmd.exe` falls back to `C:\Windows`.
 
 ```yaml
 - insert:

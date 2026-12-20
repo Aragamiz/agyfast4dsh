@@ -219,6 +219,9 @@ export async function wrapExecution(
     : null;
 
   try {
+    if (exec?.signal?.aborted) {
+      throw new Error("Tool call aborted before execution.");
+    }
     const execPromise = fn(cwdRes.cwd, exec?.signal);
     const res = abortPromise
       ? await Promise.race([execPromise, abortPromise])
@@ -448,12 +451,16 @@ export function buildToolDefinitions(
           logger,
           exec,
           args,
-          (cwd) =>
-            runReadSlices({
+          (cwd, signal) => {
+            if (signal?.aborted) {
+              return Promise.reject(new Error("Tool call aborted before execution."));
+            }
+            return runReadSlices({
               ...(args as unknown as ReadSlicesInput),
               cwd,
               maxChars: clampMaxChars(args.maxChars, maxBytes),
-            }),
+            });
+          },
           workingDirectory,
         ),
     }),
@@ -484,12 +491,16 @@ export function buildToolDefinitions(
           logger,
           exec,
           args,
-          (cwd) =>
-            runQuickOutline({
+          (cwd, signal) => {
+            if (signal?.aborted) {
+              return Promise.reject(new Error("Tool call aborted before execution."));
+            }
+            return runQuickOutline({
               ...(args as unknown as QuickOutlineInput),
               cwd,
               maxChars: clampMaxChars(args.maxChars, maxBytes),
-            }),
+            });
+          },
           workingDirectory,
         ),
     }),

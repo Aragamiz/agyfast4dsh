@@ -80,6 +80,7 @@
 ### P2 — Beta 差异化深化（或按需冻结）
 - [x] **打通 F3 取消透传（并修复 A1 `failFast` 回归）** *(代码与单测完成，待真机复验)*：将 `exec.signal` 透传至 `runChecks`、`apply_edits(verify)`、`batch_search`（`rg` / `git`），并拆分 `failFast` 与外部取消信号，确保 `failFast: false` 时单条失败不取消其余命令。
 - [x] **接入 F2 动态工作目录** *(代码与单测完成，待真机复验)*：通过可选 `ctx.workingDirectory.ensure(exec.agent, exec.signal)` 在未显式传绝对 `cwd` 时自动跟随目录切换（传显式绝对 `cwd` 时直接跳过 `ensure`），并保留 `session.header.cwd` 回退。
+- [x] **新增客户端可视化 UI 设置面板（`./client`）** *(代码与构建单测完成，待 103 重启后在客户端设置页实机确认)*：已实现 `src/settings-bridge.ts` + `src/client.ts`（`dist/client.mjs`），注册 `settings.section` 面板，支持切换 `mode`、查看探测到的 `node` / `agy-fast` 路径、调整超时与 `debug` 开关并写回 `cordis.patch.yml`。
 - [ ] **DSH 侧 A/B 基准评估**：在真实 DSH 会话中对比默认官方 MCP 与原生 Beta 的延迟、提示词体积与吞吐，再决定继续打磨原生 Beta 还是将其冻结为实验分支。
 - [ ] **公开上架 `awesome-dsh-plugin`**：待方案稳定、仓库满足公开且创建满 1 天后，添加 `dsh-plugin` topic 并提交 `data/plugins/Aragamiz__agyfast4dsh.yml`（分类 `tools`）。
 

@@ -96,7 +96,8 @@
 
 ## 配置项与客户端 UI 说明
 
-> **客户端 UI 现状**：当前 `v0.1.0-beta` 保持零运行时依赖，**暂未在 DSH 客户端「设置」界面提供独立的可视化设置面板**（未接入 `./client` UI 扩展）。所有配置项均通过当前 profile 的 **`cordis.patch.yml`**（例如 `~/.dsh/profiles/desktop/cordis.patch.yml`）或环境变量调整，修改后重载插件即可生效。  
+> **客户端 UI 设置面板（`v0.1.0-beta.2` 新增）**：已内置零外部依赖的 `./client` 前端模块（`dist/client.mjs`），会在 DeepSeek Harness 客户端「设置」侧栏注册 **`agyfast4dsh`** 独立设置页，支持直接查看当前运行模式、自动探测到的系统 Node 与本地 `agy-fast` 路径，并可视化切换 `mode`（`mcp-auto` / `mcp` / `native`）、`debug` / `injectRules` / `injectSnapshot` / `autoWritePatch` 开关与 `mcpTimeoutMs`（保存后自动更新 `cordis.patch.yml` 并提示重启 DSH 生效）。  
+> **安全与 UNC 边界**：两种模式均面向本机可信项目（不经过 `ctx.fs` 沙箱）；Windows 下若将 UNC 路径（如 `\\server\share\...`）直接作为 `run_checks` 的 `cwd`，`cmd.exe` 会回退至 `C:\Windows`（建议映射盘符或传入本地盘符路径）。  
 > 注意：DSH patch 会整体替换条目的 `config` 对象；缺省键将由 `resolveConfig()` 自动回落默认值。
 
 ```yaml
