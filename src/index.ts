@@ -20,6 +20,7 @@ import {
 import { buildRoutingRules } from "./rules.js";
 import {
   type AgyFastActiveMode,
+  type ConnectionServiceLike,
   registerSettingsRoutes,
   saveSettingsPatch,
   type WebServerServiceLike,
@@ -362,22 +363,25 @@ export function apply(
     }
   }
 
-  const attachSettings = (ws: WebServerServiceLike) =>
+  const attachSettings = (ws: WebServerServiceLike, scopeCtx: DshPluginContext = ctx) =>
     registerSettingsRoutes(ws, {
       getConfig: () => effectiveConfig,
       getActiveMode: () => activeMode,
       getAutoSwitchedToAuto: () => autoSwitchedToAuto,
+      getConnection: () =>
+        getOptionalService<ConnectionServiceLike>(scopeCtx, "connection") ??
+        getOptionalService<ConnectionServiceLike>(ctx, "connection"),
       profilePatchPath: config.profilePatchPath || undefined,
     });
 
   const webServer = getOptionalService<WebServerServiceLike>(ctx, "webServer");
   if (webServer) {
-    disposers.push(attachSettings(webServer));
+    disposers.push(attachSettings(webServer, ctx));
   } else if (typeof ctx.inject === "function") {
     const maybeDispose = ctx.inject(["webServer"], (wsCtx) => {
       const lateWs = getOptionalService<WebServerServiceLike>(wsCtx, "webServer");
       if (!lateWs) return;
-      return attachSettings(lateWs);
+      return attachSettings(lateWs, wsCtx);
     });
     if (typeof maybeDispose === "function") {
       disposers.push(maybeDispose as () => void);
@@ -446,6 +450,7 @@ export {
   SETTINGS_ROUTE,
   upsertAgyFastConfigInPatch,
   type AgyFastActiveMode,
+  type ConnectionServiceLike,
   type SaveSettingsResult,
   type SettingsPatchInput,
   type SettingsSnapshot,

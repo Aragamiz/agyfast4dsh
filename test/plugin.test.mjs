@@ -1018,3 +1018,88 @@ test("health validation: missing/unhealthy agy-fast defaults OFF, optional Beta 
     await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
+
+test("settings route admission: auth required, fail-closed without connection, and v0.4.1 outliners", async () => {
+  const ws = await makeTempWorkspace();
+  try {
+    // 1) Route admission tests (fail-closed when connection is absent, allow/deny via requestRejection)
+    const routes = [];
+    const fakeWebServer = {
+      register(entry) {
+        routes.push(entry);
+        return () => {};
+      },
+    };
+    let mockConn;
+    const dispose = plugin.registerSettingsRoutes(fakeWebServer, {
+      getConfig: () => plugin.resolveConfig({ mode: "native" }),
+      getActiveMode: () => "native",
+      getConnection: () => mockConn,
+    });
+    const route = routes.find((r) => r.path === plugin.SETTINGS_ROUTE);
+    assert.ok(route);
+    assert.equal(route.auth, "required");
+
+    const invoke = async (method = "GET") => {
+      let status = 0;
+      let body = "";
+      await route.handler(
+        { method, headers: { host: "127.0.0.1:3000" } },
+        {
+          writeHead(code) {
+            status = code;
+          },
+          end(chunk) {
+            body += String(chunk ?? "");
+          },
+        },
+      );
+      return { status, json: JSON.parse(body) };
+    };
+
+    // Fail-closed when connection service is missing
+    mockConn = undefined;
+    const missingRes = await invoke("GET");
+    assert.equal(missingRes.status, 403);
+    assert.equal(missingRes.json.ok, false);
+
+    // Rejects when requestRejection returns 401
+    mockConn = { requestRejection: () => 401 };
+    const deniedRes = await invoke("GET");
+    assert.equal(deniedRes.status, 401);
+
+    // Allows when requestRejection returns undefined
+    mockConn = { requestRejection: () => undefined };
+    const okRes = await invoke("GET");
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.json.pluginVersion, plugin.PLUGIN_VERSION);
+    dispose();
+
+    // 2) v0.4.1 Objective-C / Lua / Makefile outliners work via quick_outline
+    await fs.writeFile(
+      path.join(ws, "sample.lua"),
+      "local function greet(name)\n  return 'hi ' .. name\nend\n",
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(ws, "Makefile"),
+      "build:\n\techo building\n\ntest: build\n\techo testing\n",
+      "utf8",
+    );
+    const fake = createFakeContext(ws);
+    const dNative = plugin.apply(fake.ctx, {
+      mode: "native",
+      autoWritePatch: false,
+      autoSwitchToAutoOnDetect: false,
+    });
+    const qo = fake.registered.get("quick_outline");
+    assert.ok(qo);
+    const out = await qo.execute({ cwd: ws, paths: ["sample.lua", "Makefile"] }, {});
+    assert.equal(out.isError, false);
+    assert.match(out.text, /greet/);
+    assert.match(out.text, /build/);
+    dNative();
+  } finally {
+    await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});

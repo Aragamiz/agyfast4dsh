@@ -337,7 +337,7 @@
               "div",
               { className: "agf-set__head" },
               h("h2", { className: "agf-set__title" }, t.title),
-              snapshot ? h("span", { className: "agf-set__ver" }, `v${snapshot.pluginVersion || "0.1.0-beta.3"}`) : null
+              snapshot ? h("span", { className: "agf-set__ver" }, `v${snapshot.pluginVersion || "0.4.1-dsh"}`) : null
             ),
             snapshot?.autoSwitchedToAuto ? h(
               "div",

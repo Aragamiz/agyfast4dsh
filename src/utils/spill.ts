@@ -110,9 +110,7 @@ function resolveSpillPaths(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): ResolvedSpillPaths | null {
-  const customCache =
-    getEnvValue(env, "AGYFAST4DSH_CACHE_DIR", platform)?.trim() ||
-    getEnvValue(env, "AGY_FAST_CACHE_DIR", platform)?.trim();
+  const customCache = getEnvValue(env, "AGYFAST4DSH_CACHE_DIR", platform)?.trim();
   if (customCache) {
     if (hasUnsafeControlChars(customCache)) return null;
     const cacheDir = path.resolve(customCache);
@@ -148,7 +146,7 @@ export function formatSpillByteSize(bytes: number): string {
 }
 
 export function formatSpillFooter(filePath: string, byteLength: number): string {
-  return `\n... [Full output saved: ${filePath} (${formatSpillByteSize(byteLength)}); inspect targeted ranges with your read tool or batch_search]`;
+  return `\n... [Full output saved: ${filePath} (${formatSpillByteSize(byteLength)}); inspect with read_file(StartLine, EndLine) or batch_search]`;
 }
 
 export interface CappedSpillPayload {
@@ -297,10 +295,7 @@ function readSpillConfigEnabled(
   );
   if (primaryFlag !== null) return primaryFlag;
 
-  const hasCustomCache = Boolean(
-    getEnvValue(env, "AGYFAST4DSH_CACHE_DIR", platform)?.trim() ||
-      getEnvValue(env, "AGY_FAST_CACHE_DIR", platform)?.trim(),
-  );
+  const hasCustomCache = Boolean(getEnvValue(env, "AGYFAST4DSH_CACHE_DIR", platform)?.trim());
   const hasDshHome = Boolean(getEnvValue(env, "DSH_HOME", platform)?.trim());
   if (!hasCustomCache && hasDshHome) {
     const canonicalPaths = resolveDefaultSpillPaths(env, platform);
@@ -356,7 +351,7 @@ function ensureSafeSpillDir(
           return null;
         }
       } else {
-        // Ancestor outside our cache sub-tree (e.g. ~/.dsh or temp root) must resolve to a directory.
+        // Ancestor outside our cache sub-tree (e.g. ~/.gemini or temp root) must resolve to a directory.
         const resolvedStat = fs.statSync(cur);
         if (!resolvedStat.isDirectory()) return null;
       }

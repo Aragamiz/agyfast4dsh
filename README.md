@@ -9,7 +9,7 @@
 批量搜索 (`batch_search`) · 原子多文件编辑 (`apply_edits`) · 符号大纲与骨架 (`quick_outline`) · 按需片段读取 (`read_slices`) · 并发命令检查 (`run_checks`) · 同步缓存工作区快照 · DSH 客户端设置 UI
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.1.0--beta.3-f59e0b?style=flat-square" alt="Version 0.1.0-beta.3" />
+  <img src="https://img.shields.io/badge/Version-0.4.1--dsh-f59e0b?style=flat-square" alt="Version 0.4.1-dsh" />
   <img src="https://img.shields.io/badge/Status-Beta%20%7C%20Active%20Updates-ea580c?style=flat-square" alt="Status: Beta Active Updates" />
   <img src="https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.x-3186ff?style=flat-square" alt="DSH Compatibility" />
   <img src="https://img.shields.io/badge/Node-%3E%3D20.0.0-1e293b?style=flat-square" alt="Node >= 20" />
@@ -21,7 +21,7 @@
 </div>
 
 > [!NOTE]
-> **当前版本（`v0.1.0-beta.3`）核心架构与安全边界**
+> **当前版本（`v0.4.1-dsh`）核心架构与安全边界**
 >
 > - **默认模式（`mode: "mcp-auto"`，推荐）**：每次启动自动检查本机系统 Node（`>=20`）与已安装的 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)（`dist/mcp-server.mjs` / `agy-fast-mcp`）是否完整可用。
 >   - **已安装且正常**：自动向当前 profile 的 `cordis.patch.yml` 写入带标记块的 `@deepseek-ai/dsh-mcp-client` 配置（重启 DSH 后由官方 MCP 客户端托管 `mcp__agyfast__*`，本插件仅提供路由提示词与同步快照）；若此前处于 `native` 模式且开启了 `autoSwitchToAutoOnDetect`（默认开），也会在启动时自动切回 `mcp-auto`。

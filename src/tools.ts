@@ -399,7 +399,7 @@ export function buildToolDefinitions(
 
     read_slices: () => ({
       name: toolNameFor("read_slices", config.toolPrefix),
-      description: `Batch outlines (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML; prefer 5-8 medium/large, max 40), symbol bodies, and tiny <=120-line slices. For >150 known contiguous lines, prefer built-in file read. symbols: 'path::sym1,Cls.m'; lineRanges: 'path:start-end,s2-e2'; slices: 1-based [start,end]. maxChars ${Math.min(8500, maxBytes)}; ${maxBytes}B cap. cwd defaults to session cwd.`,
+      description: `Batch outlines (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/ObjC/Lua/Make/Java/MD/JSON/YAML; prefer 5-8 medium/large, max 40), symbol bodies, and tiny <=120-line slices. For >150 known contiguous lines, prefer built-in file read. symbols: 'path::sym1,Cls.m'; lineRanges: 'path:start-end,s2-e2'; slices: 1-based [start,end]. maxChars ${Math.min(8500, maxBytes)}; ${maxBytes}B cap. cwd defaults to session cwd.`,
       parameters: {
         type: "object",
         properties: {
@@ -467,7 +467,7 @@ export function buildToolDefinitions(
 
     quick_outline: () => ({
       name: toolNameFor("quick_outline", config.toolPrefix),
-      description: `Fast symbol/section outlines or signatures-only skeleton (mode='skeleton') for large files (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML; prefer 5-8 medium/large, max 40) before ranged file reads. maxChars default ${Math.min(8500, maxBytes)}; ${maxBytes}B UTF-8 max. cwd defaults to session cwd.`,
+      description: `Fast symbol/section outlines or signatures-only skeleton (mode='skeleton') for large files (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/ObjC/Lua/Make/Java/MD/JSON/YAML; prefer 5-8 medium/large, max 40) before ranged file reads. maxChars default ${Math.min(8500, maxBytes)}; ${maxBytes}B UTF-8 max. cwd defaults to session cwd.`,
       parameters: {
         type: "object",
         properties: {

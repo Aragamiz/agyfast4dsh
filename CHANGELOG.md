@@ -5,6 +5,22 @@ All notable changes to `agyfast4dsh` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1-dsh] - 2026-12-28
+
+### Added
+- **Synced Upstream `agy-fast v0.4.1` Core Engine & Outliners**:
+  - Added Objective-C (`.m`/`.mm`/ObjC `.h`), Lua (`.lua`), and Makefile (`Makefile`, `GNUmakefile`, `*.mk`, `*.mak`) outliners plus `objc`/`objcpp`/`lua`/`make`/`makefile` `fileType` filters in `batch_search` and `#-[...]` shorthand in `read_slices`.
+  - Synced C/C++ multi-line return types, template specializations, C++20 `requires` clauses, `.gitignore`-aware `walkFiles` + `workspace-cache` + `path-suggest` improvements, and case-insensitive duplicate `create` path guards on NTFS/APFS in `apply_edits`.
+- **DSH 0.2.3+ / 0.3.0 HTTP Route Admission**:
+  - Declared `engines.dsh: ">=0.2.3"` and `dsh.compatibility.dsh: ">=0.2.3 <0.4.0"` in `package.json`.
+  - Added `auth: "required"` and fail-closed `ctx.connection.requestRejection(req)` / `admit(req)` admission checks on `/agyfast4dsh/settings` (`src/settings-bridge.ts`, `src/index.ts`).
+
+### Changed
+- **Single-File Edit Routing & Deterministic CJK Snapshot Sorting**:
+  - Aligned `src/rules.ts` with `agy-fast v0.4.1` (keeps single-file edits without inline `verify` on built-in file edit tool, reserving `apply_edits` for `>=2`-file batches and edit + inline `verify`).
+  - Replaced `.localeCompare()` in `src/utils/snapshot.ts` with deterministic UTF-16 code-unit sorting across locales.
+  - Bumped version to `0.4.1-dsh` to track upstream `INK-Q/agy-fast v0.4.1`.
+
 ## [0.1.0-beta.3] - 2026-12-20
 
 ### Added

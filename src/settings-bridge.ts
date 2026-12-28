@@ -82,7 +82,13 @@ export interface SaveSettingsResult {
 export interface WebServerRoute {
   kind: "exact" | "prefix";
   path: string;
+  auth?: "required" | "none";
   handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+}
+
+export interface ConnectionServiceLike {
+  requestRejection?: (req: IncomingMessage) => number | null | undefined | false;
+  admit?: (req: IncomingMessage) => boolean;
 }
 
 export interface WebServerServiceLike {
@@ -552,8 +558,26 @@ export interface RegisterSettingsRoutesOptions {
   getConfig: () => AgyFastDshConfig;
   getActiveMode: () => AgyFastActiveMode;
   getAutoSwitchedToAuto?: () => boolean;
+  getConnection?: () => ConnectionServiceLike | undefined;
   profilePatchPath?: string;
   pluginVersion?: string;
+}
+
+function checkHostConnectionAdmission(
+  conn: ConnectionServiceLike | undefined,
+  req: IncomingMessage,
+): number | null {
+  if (!conn) {
+    return 403;
+  }
+  if (typeof conn.requestRejection === "function") {
+    const rejection = conn.requestRejection(req);
+    return typeof rejection === "number" && rejection > 0 ? rejection : null;
+  }
+  if (typeof conn.admit === "function") {
+    return conn.admit(req) ? null : 403;
+  }
+  return 403;
 }
 
 export function registerSettingsRoutes(
@@ -569,7 +593,17 @@ export function registerSettingsRoutes(
   const dispose = webServer.register({
     kind: "exact",
     path: SETTINGS_ROUTE,
+    auth: "required",
     async handler(req, res) {
+      const admissionStatus = checkHostConnectionAdmission(options.getConnection?.(), req);
+      if (admissionStatus !== null) {
+        sendJson(res, admissionStatus, {
+          ok: false,
+          error: "DSH host connection admission required.",
+        });
+        return;
+      }
+
       const method = (req.method || "GET").toUpperCase();
       if (method === "GET") {
         const snapshot = getSettingsSnapshot({

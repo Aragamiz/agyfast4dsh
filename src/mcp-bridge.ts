@@ -11,7 +11,7 @@ import {
   wrapExecution,
 } from "./tools.js";
 
-export const PLUGIN_VERSION = "0.1.0-beta.3";
+export const PLUGIN_VERSION = "0.4.1-dsh";
 
 export interface DiscoveredMcpServer {
   command: string;

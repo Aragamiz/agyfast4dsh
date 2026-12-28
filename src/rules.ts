@@ -29,7 +29,7 @@ export function buildRoutingRules(
   }
   if (enabled.has("apply_edits")) {
     lines.push(
-      `- \`${nameOf("apply_edits")}\`: apply >=2 hunks, multi-file edits, or edits plus inline \`verify\` atomically. Omit \`startLine\`/\`endLine\` on unique target blocks; pass \`bestEffort: true\` for >=3 files.`,
+      `- \`${nameOf("apply_edits")}\`: apply >=2-file edits or edits plus inline \`verify\` atomically (keep single-file edits without \`verify\` on your built-in file edit tool). Omit \`startLine\`/\`endLine\` on unique target blocks; pass \`bestEffort: true\` for >=3 files.`,
     );
   }
   if (enabled.has("run_checks")) {
